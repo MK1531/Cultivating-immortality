@@ -1,0 +1,6 @@
+{
+  "name": "文字修仙",
+  "description": "一款极致国风、高屏效、极简奢华风格的文字修仙放置游戏。支持修炼、突破、宗门、炼丹、秘境、悟道、附魔及灵宠系统。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
