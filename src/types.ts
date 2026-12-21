@@ -796,6 +796,25 @@ export interface SeclusionState {
   gainedHerbs: number;
 }
 
+export interface KarmaPerk {
+  id: string;
+  name: string;
+  desc: string;
+  maxLv: number;
+  baseCost: number;
+  costStep: number;
+  icon: string;
+}
+
+export const KARMA_PERKS: KarmaPerk[] = [
+  { id: 'karma_cult', name: '道韵亲和', desc: '修炼效率 +25% / 级', maxLv: 5, baseCost: 1, costStep: 1, icon: '✦' },
+  { id: 'karma_stats', name: '不灭仙躯', desc: '生命 / 攻击 / 防御 +15% / 级', maxLv: 5, baseCost: 1, costStep: 1, icon: '🛡️' },
+  { id: 'karma_stones', name: '灵运亨通', desc: '灵石与妖塔收益 +20% / 级', maxLv: 5, baseCost: 1, costStep: 1, icon: '💎' },
+  { id: 'karma_start', name: '前世遗泽', desc: '初始灵石 +500、灵草 +5 / 级', maxLv: 3, baseCost: 2, costStep: 1, icon: '🎁' },
+  { id: 'karma_bt', name: '天道垂青', desc: '突破与渡劫成功率 +3% / 级', maxLv: 5, baseCost: 2, costStep: 1, icon: '⚡' },
+];
+
+
 export interface GameState {
   realm: number;
   cult: number;
@@ -824,6 +843,7 @@ export interface GameState {
   curZone: number;
   zoneFloor: number;
   achieved: string[];
+  claimedAchievements?: string[];
   totalStones: number;
   battleWins: number;
   totalBattles: number;
@@ -874,6 +894,12 @@ export interface GameState {
   activeCompanion: string | null;
   seclusion?: SeclusionState;
   autoMeditate?: boolean;
+  reincarnations?: number;
+  karma?: number;
+  karmaPerks?: Record<string, number>;
+  lastActiveAt?: number;
+  towerFloor?: number;
+  towerBestFloor?: number;
 }
 
 export const INITIAL_STATE: GameState = {
@@ -909,6 +935,7 @@ export const INITIAL_STATE: GameState = {
   curZone: -1,
   zoneFloor: 0,
   achieved: [],
+  claimedAchievements: [],
   totalStones: 120,
   battleWins: 0,
   totalBattles: 0,
@@ -968,4 +995,10 @@ export const INITIAL_STATE: GameState = {
     gainedHerbs: 0,
   },
   autoMeditate: false,
+  reincarnations: 0,
+  karma: 0,
+  karmaPerks: {},
+  lastActiveAt: Date.now(),
+  towerFloor: 1,
+  towerBestFloor: 0,
 };

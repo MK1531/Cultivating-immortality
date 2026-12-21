@@ -2,207 +2,76 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Flame, ShoppingBag, Scroll, User, Volume2, VolumeX, Save, Trash2, ChevronRight, ChevronLeft,
-  Feather, BookOpen, Lock, Pause, RefreshCw, Hammer, Sparkles, Shield, Sword
+  Feather, BookOpen, Lock, Pause, RefreshCw, Hammer, Sparkles, Shield, Sword,
+  ArrowLeftRight, Sprout, Zap, Crown, Globe, Settings, X
 } from 'lucide-react';
+import {
+  Lang, tr, SKILL_EN, TRIB_WEAPON_EN, encodeSaveCode, decodeSaveCode,
+  SEASON_EN, SECT_RANK_EN, realmLabel, itemName, itemDesc,
+  ZONE_EN, MONSTER_EN, SECT_EN, SECT_TECH_EN, MISSION_EN, RECIPE_EN,
+  CAVE_EN, PET_EN, DAO_HEART_EN, SPIRIT_ITEM_EN, ACHIEVEMENT_EN,
+  RELATION_EN, FORMATION_EN, FORMATION_SYNERGY_EN, FORMATION_META_EN,
+  COMPANION_DESC_EN, HEART_METHOD_EN, KARMA_PERK_EN
+} from './i18n';
 import {
   REALMS, ITEMS, MONSTERS, SKILLS, HEART_METHODS, MISSION_TYPES, SECTS,
   RECIPES, ARTIFACT_BLUEPRINTS, ZONES, PILL_QUALITIES, CAVE_LEVELS, PET_TYPES, FORMATIONS, FORMATION_SYNERGIES,
   TRIBULATION_REALMS, DAO_HEART, SPIRIT_ITEMS, SECT_TECHNIQUES, SECT_SHOP_ITEMS,
-  PET_EVOLUTIONS, TRIBULATION_WEAPONS, ACHIEVEMENTS, GameState, INITIAL_STATE,
+  PET_EVOLUTIONS, TRIBULATION_WEAPONS, ACHIEVEMENTS, KARMA_PERKS, GameState, INITIAL_STATE,
   Realm, Item, Skill, HeartMethod, Sect, Recipe, ArtifactBlueprint, Zone, SpiritItem, SectTechnique,
   MissionType, Relation, DEFAULT_RELATIONS, FormationSynergy
 } from './types';
+import { playSound } from './utils/audio';
+import { formatCountdown, getItemDisplayMeta as getItemDisplayMetaBase } from './utils/format';
+import { FORMATION_META } from './data/formationMeta';
+import {
+  resolvePetMeta,
+  getActiveSynergies as getActiveSynergiesBase,
+  getSectTechBonus as getSectTechBonusBase,
+  getFormationBonus as getFormationBonusBase,
+  getPetBonus as getPetBonusBase,
+  getDaoHeartBonus as getDaoHeartBonusBase,
+  getEnchantBonus as getEnchantBonusBase,
+  getTribWeaponBonus as getTribWeaponBonusBase,
+  getKarmaBonus,
+  calcLuck as calcLuckBase,
+  calcMaxHp as calcMaxHpBase,
+  calcMaxSp as calcMaxSpBase,
+  calcAtk as calcAtkBase,
+  calcDef as calcDefBase,
+  calcEff as calcEffBase,
+  updateEquipmentBonuses,
+  findBestGearForSlots,
+  calcReincarnationKarma,
+  calcOfflineGains,
+  OfflineGainsResult,
+} from './game/stats';
+import { OfflineModal } from './components/OfflineModal';
+import { ReincarnationModal } from './components/ReincarnationModal';
+import { TowerPanel } from './components/TowerPanel';
+import { BackupModal } from './components/BackupModal';
+import { InventoryModal } from './components/InventoryModal';
+import { ShopModal } from './components/ShopModal';
+import { CaveModal } from './components/CaveModal';
+import { SectShopModal } from './components/SectShopModal';
 
-// Ambient Audio Sound Generator (Native browser AudioContext synth)
-let audioCtx: AudioContext | null = null;
-const playSound = (type: 'meditate' | 'breakthrough' | 'fail' | 'loot' | 'click' | 'battle', isMuted: boolean) => {
-  if (isMuted) return;
-  try {
-    if (!audioCtx) {
-      audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-    }
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume();
-    }
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-
-    if (type === 'meditate') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(220, audioCtx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(440, audioCtx.currentTime + 0.15);
-      gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.2);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.2);
-    } else if (type === 'breakthrough') {
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(330, audioCtx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(660, audioCtx.currentTime + 0.1);
-      osc.frequency.exponentialRampToValueAtTime(1320, audioCtx.currentTime + 0.4);
-      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.5);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.5);
-    } else if (type === 'fail') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(130, audioCtx.currentTime);
-      osc.frequency.linearRampToValueAtTime(65, audioCtx.currentTime + 0.35);
-      gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.4);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.4);
-    } else if (type === 'loot') {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(523, audioCtx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1046, audioCtx.currentTime + 0.25);
-      gain.gain.setValueAtTime(0.04, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.3);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.3);
-    } else if (type === 'battle') {
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(180, audioCtx.currentTime);
-      osc.frequency.linearRampToValueAtTime(120, audioCtx.currentTime + 0.1);
-      gain.gain.setValueAtTime(0.03, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.12);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.12);
-    } else {
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(600, audioCtx.currentTime);
-      gain.gain.setValueAtTime(0.01, audioCtx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.05);
-      osc.start();
-      osc.stop(audioCtx.currentTime + 0.05);
-    }
-  } catch (e) {
-    // Audio Context is not initialized or supported
-  }
-};
-
-interface FormationVisualMeta {
-  icon: string;
-  attrName: string;
-  formattedVal: string;
-  borderColor: string;
-  glowColor: string;
-  streamText: string;
-  energyType: string;
+interface ActiveBattle {
+  name: string;
+  isBoss: boolean;
+  isTower?: boolean;
+  towerFloor?: number;
+  zoneIdx: number;
+  maxHp: number;
+  hp: number;
+  atk: number;
+  def: number;
+  stoneReward: number;
+  cultReward: number;
+  lootId?: string;
+  round: number;
+  shieldTurns: number;
+  battleLog: { text: string; tone: 'player' | 'enemy' | 'heal' | 'gold' | 'info' }[];
 }
-
-const FORMATION_META: Record<string, FormationVisualMeta> = {
-  form_gather: {
-    icon: '🌀',
-    attrName: '修真增效',
-    formattedVal: '+15%',
-    borderColor: 'border-emerald-500/50',
-    glowColor: 'rgba(16,185,129,0.25)',
-    streamText: '周天纳气 · 修炼速率剧增',
-    energyType: '乙木灵息'
-  },
-  form_defend: {
-    icon: '🛡️',
-    attrName: '九玄防御',
-    formattedVal: '+25%',
-    borderColor: 'border-cyan-500/50',
-    glowColor: 'rgba(6,182,212,0.25)',
-    streamText: '玄武金罡 · 抵御诸邪侵体',
-    energyType: '厚土罡气'
-  },
-  form_attack: {
-    icon: '⚔️',
-    attrName: '太初攻击',
-    formattedVal: '+20%',
-    borderColor: 'border-rose-500/50',
-    glowColor: 'rgba(244,63,94,0.25)',
-    streamText: '白虎煞锋 · 剑气裂破长空',
-    energyType: '庚金杀芒'
-  },
-  form_heal: {
-    icon: '🌿',
-    attrName: '每息生机',
-    formattedVal: '+3%',
-    borderColor: 'border-teal-500/50',
-    glowColor: 'rgba(20,184,166,0.25)',
-    streamText: '青龙甘露 · 气血回流如潮',
-    energyType: '造化生气'
-  },
-  form_luck: {
-    icon: '🍀',
-    attrName: '天命气运',
-    formattedVal: '+3',
-    borderColor: 'border-amber-500/50',
-    glowColor: 'rgba(245,158,11,0.25)',
-    streamText: '鸿蒙紫气 · 诸事逢凶化吉',
-    energyType: '玄黄福运'
-  },
-  form_ward: {
-    icon: '👑',
-    attrName: '全维属性',
-    formattedVal: '+8%',
-    borderColor: 'border-purple-500/50',
-    glowColor: 'rgba(168,85,247,0.3)',
-    streamText: '乾坤合一 · 万道诸曜共鸣',
-    energyType: '太极元磁'
-  },
-  form_void: {
-    icon: '🌌',
-    attrName: '秘境机缘',
-    formattedVal: '+20%',
-    borderColor: 'border-indigo-500/50',
-    glowColor: 'rgba(99,102,241,0.25)',
-    streamText: '破妄视界 · 异宝感应敏锐',
-    energyType: '宙宇虚空'
-  },
-  form_alchemy: {
-    icon: '🔥',
-    attrName: '丹道造诣',
-    formattedVal: '+10%',
-    borderColor: 'border-orange-500/50',
-    glowColor: 'rgba(249,115,22,0.25)',
-    streamText: '九转炉火 · 凝丹成功律动',
-    energyType: '离火灵焰'
-  },
-  form_crit: {
-    icon: '⚡',
-    attrName: '神识暴击',
-    formattedVal: '+8%',
-    borderColor: 'border-yellow-500/50',
-    glowColor: 'rgba(234,179,8,0.25)',
-    streamText: '破妄雷芒 · 招招贯穿要害',
-    energyType: '紫霄天雷'
-  },
-  form_dodge: {
-    icon: '💨',
-    attrName: '踏虚闪避',
-    formattedVal: '+8%',
-    borderColor: 'border-sky-500/50',
-    glowColor: 'rgba(14,165,233,0.25)',
-    streamText: '踏雪无痕 · 身化残影飘渺',
-    energyType: '罡风蹑影'
-  },
-  form_spirit: {
-    icon: '💧',
-    attrName: '灵元恢复',
-    formattedVal: '+10%',
-    borderColor: 'border-blue-500/50',
-    glowColor: 'rgba(59,130,246,0.25)',
-    streamText: '灵海涌泉 · 元神回流充盈',
-    energyType: '九幽玄水'
-  },
-  form_battle: {
-    icon: '📜',
-    attrName: '斗法历练',
-    formattedVal: '+20%',
-    borderColor: 'border-violet-500/50',
-    glowColor: 'rgba(139,92,246,0.25)',
-    streamText: '战魂苏醒 · 历练战果升华',
-    energyType: '不灭斗意'
-  }
-};
 
 let nextUid = 1;
 const getNextUid = () => nextUid++;
@@ -219,8 +88,15 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<'cultivate' | 'sect' | 'alchemy' | 'artifacts' | 'adventure' | 'dao' | 'achievements' | 'companions'>('cultivate');
   const [sectSubTab, setSectSubTab] = useState<'overview' | 'missions' | 'techs'>('overview');
-  const [artifactSubTab, setArtifactSubTab] = useState<'forge' | 'enchant'>('forge');
+  const [artifactSubTab, setArtifactSubTab] = useState<'forge' | 'enchant' | 'tribulation'>('forge');
   const [companionSubTab, setCompanionSubTab] = useState<'relations' | 'pets'>('relations');
+  const [adventureSubTab, setAdventureSubTab] = useState<'zones' | 'tower'>('zones');
+  const [offlineGains, setOfflineGains] = useState<OfflineGainsResult | null>(null);
+  const [showReincModal, setShowReincModal] = useState(false);
+  const [showSettingsMenu, setShowSettingsMenu] = useState(false);
+  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  const [logFilter, setLogFilter] = useState<'all' | 'combat' | 'loot' | 'system'>('all');
+  const settingsRef = useRef<HTMLDivElement>(null);
   const [mobilePane, setMobilePane] = useState<'play' | 'status' | 'treasure' | 'log'>('play');
   const [cultivateMobileSub, setCultivateMobileSub] = useState<'meditate' | 'affairs' | 'heartMethods'>('meditate');
   const [daoMobileSub, setDaoMobileSub] = useState<'heart' | 'spirit'>('heart');
@@ -242,6 +118,28 @@ export default function App() {
   const [invFilter, setInvFilter] = useState<'all' | 'pill' | 'equip' | 'mat' | 'manual' | 'recipe' | 'blueprint'>('all');
   const [shopFilter, setShopFilter] = useState<'all' | 'pill' | 'equip' | 'mat' | 'manual' | 'recipe' | 'blueprint'>('all');
   const [isMuted, setIsMuted] = useState(false);
+  const [lang, setLang] = useState<Lang>(() => {
+    try {
+      return localStorage.getItem('xiuxian_lang') === 'en' ? 'en' : 'zh';
+    } catch {
+      return 'zh';
+    }
+  });
+  const [activeBattle, setActiveBattle] = useState<ActiveBattle | null>(null);
+  const [autoBattle, setAutoBattle] = useState(false);
+  const [battleFx, setBattleFx] = useState<'none' | 'enemyHit' | 'playerHit' | 'heal' | 'crit'>('none');
+  const [tribState, setTribState] = useState<{
+    targetRealm: number;
+    wave: number;
+    totalWaves: number;
+    mitigationTurns: number;
+    waveLog: string[];
+  } | null>(null);
+  const [tribShake, setTribShake] = useState(false);
+  const [exportCode, setExportCode] = useState('');
+  const [importCode, setImportCode] = useState('');
+  const [backupMsg, setBackupMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  const [copiedBackup, setCopiedBackup] = useState(false);
   const [secludeHours, setSecludeHours] = useState<number>(2);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [floats, setFloats] = useState<{ id: number; text: string; color: string; x: number; y: number }[]>([]);
@@ -258,23 +156,99 @@ export default function App() {
     logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [logs]);
 
-  // Save game periodically
+  // Auto-save with lastActiveAt timestamp
   useEffect(() => {
     try {
-      localStorage.setItem('xiuxian_save', JSON.stringify(S));
-    } catch (e) {
+      localStorage.setItem('xiuxian_save', JSON.stringify({ ...S, lastActiveAt: Date.now() }));
+    } catch {
       // Storage error
     }
   }, [S]);
 
-  // Keyboard shortcuts: Esc closes modal, Space triggers meditation when idle
+  // Persist lastActiveAt on visibilitychange / unload & auto-claim offline progress once on mount
+  const offlineCheckedRef = useRef(false);
+  useEffect(() => {
+    const stampSave = () => {
+      try {
+        localStorage.setItem('xiuxian_save', JSON.stringify({ ...SRef.current, lastActiveAt: Date.now() }));
+      } catch {
+        // Storage error
+      }
+    };
+    const onVis = () => {
+      if (document.hidden) stampSave();
+    };
+    window.addEventListener('beforeunload', stampSave);
+    document.addEventListener('visibilitychange', onVis);
+
+    if (!offlineCheckedRef.current) {
+      offlineCheckedRef.current = true;
+      const last = SRef.current.lastActiveAt;
+      if (typeof last === 'number' && last > 0) {
+        const elapsed = Date.now() - last;
+        const gains = calcOfflineGains(SRef.current, elapsed);
+        if (gains) {
+          setS(prev => {
+            const nextInv = prev.inv.map(i => ({ ...i }));
+            if (gains.herbs > 0) {
+              const ex = nextInv.find(i => i.id === 'herb');
+              if (ex) ex.qty += gains.herbs;
+              else nextInv.push({ id: 'herb', qty: gains.herbs });
+            }
+            return {
+              ...prev,
+              cult: prev.cult + gains.cult,
+              stones: prev.stones + gains.stones,
+              totalStones: prev.totalStones + gains.stones,
+              inv: nextInv,
+              lastActiveAt: Date.now(),
+            };
+          });
+          setOfflineGains(gains);
+        }
+      }
+    }
+
+    return () => {
+      window.removeEventListener('beforeunload', stampSave);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
+  // Close settings popover when clicking outside
+  useEffect(() => {
+    if (!showSettingsMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (settingsRef.current && !settingsRef.current.contains(e.target as Node)) {
+        setShowSettingsMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [showSettingsMenu]);
+
+  // Keyboard shortcuts: Esc closes modal/menu, Space triggers meditation when idle
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.key === 'Escape' && activeModal) {
-        e.preventDefault();
-        setActiveModal(null);
-      } else if (e.code === 'Space' && !activeModal) {
+      if (e.key === 'Escape') {
+        if (showResetConfirm) {
+          e.preventDefault();
+          setShowResetConfirm(false);
+        } else if (showSettingsMenu) {
+          e.preventDefault();
+          setShowSettingsMenu(false);
+        } else if (offlineGains) {
+          e.preventDefault();
+          setOfflineGains(null);
+        } else if (showReincModal) {
+          e.preventDefault();
+          setShowReincModal(false);
+        } else if (activeModal && activeModal !== 'tribulation') {
+          e.preventDefault();
+          setActiveModal(null);
+        }
+      } else if (e.code === 'Space' && !activeModal && !showReincModal && !offlineGains && !showResetConfirm) {
         e.preventDefault();
         cmdMeditate();
       }
@@ -302,161 +276,23 @@ export default function App() {
   const currentSect = S.sect ? SECTS.find(x => x.id === S.sect) : null;
   const caveCurrent = CAVE_LEVELS[S.caveLv] || CAVE_LEVELS[0];
   const caveNext = S.caveLv < CAVE_LEVELS.length - 1 ? CAVE_LEVELS[S.caveLv + 1] : null;
-  const activePetType = S.activePet ? PET_TYPES.find(x => x.id === S.activePet) : null;
+  const activePetType = resolvePetMeta(S.activePet);
 
-  // Compute stats & formation synergies
-  const getActiveSynergies = (activeFormations: string[] = S.activeFormations): FormationSynergy[] => {
-    return FORMATION_SYNERGIES.filter(syn =>
-      syn.requires.every(reqId => activeFormations.includes(reqId))
-    );
-  };
-
-  const getSectTechBonus = (state = S): Partial<SectTechnique> => {
-    if (!state.activeSectTech) return {};
-    return (SECT_TECHNIQUES.find(st => st.id === state.activeSectTech) || {}) as Partial<SectTechnique>;
-  };
-
-  const getFormationBonus = (state = S) => {
-    const bonus: Record<string, number> = {};
-    const sectTech = getSectTechBonus(state);
-    const formMult = sectTech.effect === 'form' && sectTech.val ? 1 + sectTech.val : 1;
-    state.activeFormations.forEach(fid => {
-      const f = FORMATIONS.find(x => x.id === fid);
-      if (f) bonus[f.effect] = (bonus[f.effect] || 0) + f.val * formMult;
-    });
-    getActiveSynergies(state.activeFormations).forEach(syn => {
-      Object.entries(syn.effects).forEach(([effKey, effVal]) => {
-        bonus[effKey] = (bonus[effKey] || 0) + effVal * formMult;
-      });
-    });
-    return bonus;
-  };
-
-  const getPetBonus = (state = S) => {
-    if (!state.activePet) return {};
-    const pt = PET_TYPES.find(x => x.id === state.activePet);
-    if (!pt) return {};
-    const p = state.pets.find(x => x.id === state.activePet);
-    const lv = p ? p.lv : 1;
-    const sectTech = getSectTechBonus(state);
-    const petTechMult = sectTech.effect === 'pet' && sectTech.val ? 1 + sectTech.val : 1;
-    const lvMult = (1 + (lv - 1) * 0.12) * petTechMult;
-    return { [pt.bonus]: pt.val * lvMult };
-  };
-
-  const getDaoHeartBonus = (state = S): Partial<typeof DAO_HEART[0]> => {
-    if (!state.daoHeart) return {};
-    return (DAO_HEART.find(d => d.id === state.daoHeart) || {}) as Partial<typeof DAO_HEART[0]>;
-  };
-
-  const getEnchantBonus = (state = S) => {
-    const b = { atk: 0, def: 0, hp: 0 };
-    const values = Object.values(state.enchantSlots) as { type: string; bonus: number }[];
-    values.forEach(e => {
-      if (e.type === '攻击') b.atk += e.bonus;
-      else if (e.type === '防御') b.def += e.bonus;
-      else if (e.type === '生命') b.hp += e.bonus;
-    });
-    return b;
-  };
-
-  const calcLuck = (state = S) => {
-    const formBonus = getFormationBonus(state);
-    let base = state.luck + (formBonus.luck || 0);
-    if (state.activeCompanion === 'hanli') {
-      base += 3;
-    }
-    return Math.floor(base);
-  };
-
-  const calcMaxHp = (state = S) => {
-    const formBonus = getFormationBonus(state);
-    const petBonus = getPetBonus(state);
-    const ench = getEnchantBonus(state);
-    const dh = getDaoHeartBonus(state);
-    const r = REALMS[state.realm] || REALMS[0];
-    let base = 80 + state.bone * 8 + r.hp + state.eqHp + ench.hp + (dh.hpBonus || 0);
-    if (formBonus.hp) base = Math.floor(base * (1 + formBonus.hp));
-    if (formBonus.all) base = Math.floor(base * (1 + formBonus.all));
-    if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
-    return base;
-  };
-
-  const calcMaxSp = (state = S) => {
-    const r = REALMS[state.realm] || REALMS[0];
-    return 30 + state.bone * 4 + r.sp;
-  };
-
-  const calcAtk = (state = S) => {
-    const formBonus = getFormationBonus(state);
-    const petBonus = getPetBonus(state);
-    const dh = getDaoHeartBonus(state);
-    const sectTech = getSectTechBonus(state);
-    const r = REALMS[state.realm] || REALMS[0];
-    let base = 5 + state.bone * 1.5 + r.atk + state.eqAtk + (dh.atkBonus || 0);
-    if (formBonus.atkPct) base = Math.floor(base * (1 + formBonus.atkPct));
-    if (formBonus.all) base = Math.floor(base * (1 + formBonus.all));
-    if (petBonus.atkPct) base = Math.floor(base * (1 + petBonus.atkPct));
-    if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
-    if (sectTech.effect === 'atk' && sectTech.val) base = Math.floor(base * (1 + sectTech.val));
-    if (state.activeCompanion === 'feiyu') base = Math.floor(base * 1.03);
-    return Math.floor(base + (getEnchantBonus(state).atk || 0));
-  };
-
-  const calcDef = (state = S) => {
-    const formBonus = getFormationBonus(state);
-    const petBonus = getPetBonus(state);
-    const dh = getDaoHeartBonus(state);
-    const r = REALMS[state.realm] || REALMS[0];
-    let base = 3 + state.bone * 1.0 + r.def + state.eqDef + (dh.defBonus || 0);
-    if (formBonus.defPct) base = Math.floor(base * (1 + formBonus.defPct));
-    if (formBonus.all) base = Math.floor(base * (1 + formBonus.all));
-    if (petBonus.defPct) base = Math.floor(base * (1 + petBonus.defPct));
-    if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
-    if (state.activeCompanion === 'feiyu') base = Math.floor(base * 1.05);
-    return Math.floor(base + (getEnchantBonus(state).def || 0));
-  };
-
-  const calcEff = (state = S) => {
-    const formBonus = getFormationBonus(state);
-    const dh = getDaoHeartBonus(state);
-    return 1 + state.wit * 0.06 + state.eqEff + (formBonus.cultEff || 0) + (dh.cultBonus || 0);
-  };
-
-  const updateEquipmentBonuses = (equipped: GameState['equipped'], equipLv: Record<string, number>) => {
-    let eqAtk = 0; let eqDef = 0; let eqHp = 0; let eqEff = 0;
-    if (equipped) {
-      if (equipped.weapon) {
-        const d = ITEMS.find(x => x.id === equipped.weapon);
-        if (d) {
-          const lv = equipLv[equipped.weapon] || 0;
-          eqAtk = Math.floor(d.val * (1 + lv * 0.3));
-        }
-      }
-      if (equipped.armor) {
-        const d = ITEMS.find(x => x.id === equipped.armor);
-        if (d) {
-          const lv = equipLv[equipped.armor] || 0;
-          eqDef = Math.floor(d.val * (1 + lv * 0.3));
-        }
-      }
-      if (equipped.accessory) {
-        const d = ITEMS.find(x => x.id === equipped.accessory);
-        if (d) {
-          const lv = equipLv[equipped.accessory] || 0;
-          eqHp = Math.floor(d.val * (1 + lv * 0.3));
-        }
-      }
-      if (equipped.ring) {
-        const d = ITEMS.find(x => x.id === equipped.ring);
-        if (d) {
-          const lv = equipLv[equipped.ring] || 0;
-          eqEff = d.val * (1 + lv * 0.2);
-        }
-      }
-    }
-    return { eqAtk, eqDef, eqHp, eqEff };
-  };
+  // State-bound wrappers over pure helpers in ./game/stats
+  const getActiveSynergies = (activeFormations: string[] = S.activeFormations): FormationSynergy[] =>
+    getActiveSynergiesBase(activeFormations);
+  const getSectTechBonus = (state = S): Partial<SectTechnique> => getSectTechBonusBase(state);
+  const getFormationBonus = (state = S) => getFormationBonusBase(state);
+  const getPetBonus = (state = S) => getPetBonusBase(state);
+  const getDaoHeartBonus = (state = S) => getDaoHeartBonusBase(state);
+  const getEnchantBonus = (state = S) => getEnchantBonusBase(state);
+  const getTribWeaponBonus = (state = S) => getTribWeaponBonusBase(state);
+  const calcLuck = (state = S) => calcLuckBase(state);
+  const calcMaxHp = (state = S) => calcMaxHpBase(state);
+  const calcMaxSp = (state = S) => calcMaxSpBase(state);
+  const calcAtk = (state = S) => calcAtkBase(state);
+  const calcDef = (state = S) => calcDefBase(state);
+  const calcEff = (state = S) => calcEffBase(state);
 
   const countItem = (id: string) => {
     const e = S.inv.find(i => i.id === id);
@@ -470,12 +306,20 @@ export default function App() {
       let year = prev.year;
       if (season === 0) year++;
       
+      const nextGardenTurns =
+        stateUpdateObj.gardenTurnsLeft !== undefined
+          ? stateUpdateObj.gardenTurnsLeft
+          : prev.gardenPlot === 2
+            ? Math.max(0, (prev.gardenTurnsLeft ?? 0) - 1)
+            : prev.gardenTurnsLeft;
+
       const updated = {
         ...prev,
         ...stateUpdateObj,
         season,
         year,
         turn: prev.turn + 1,
+        gardenTurnsLeft: nextGardenTurns,
         sectCompetitionCd: stateUpdateObj.sectCompetitionCd ?? Math.max(0, (prev.sectCompetitionCd || 0) - 1),
         masterTeachCd: stateUpdateObj.masterTeachCd ?? Math.max(0, (prev.masterTeachCd || 0) - 1),
         sectStipendCd: stateUpdateObj.sectStipendCd ?? Math.max(0, (prev.sectStipendCd || 0) - 1),
@@ -619,11 +463,33 @@ export default function App() {
   const cmdBreakthrough = () => {
     playSound('click', isMuted);
     if (!rNext) {
-      addLog('已窥天机，达羽化登仙圣界，无可突破。', 'gold');
+      addLog(tr(lang, '已窥天机，达羽化登仙圣界，无可突破。', 'Already reached Ascension!'), 'gold');
       return;
     }
     if (S.cult < rNext.cult) {
-      addLog(`灵能不足以突破天阙禁锢！需要修为 ${S.cult}/${rNext.cult}`, 'danger');
+      addLog(
+        tr(lang, `灵能不足以突破天阙禁锢！需要修为 ${S.cult}/${rNext.cult}`, `Insufficient cultivation! Needs ${S.cult}/${rNext.cult}.`),
+        'danger'
+      );
+      return;
+    }
+    const targetRealm = S.realm + 1;
+    if (TRIBULATION_REALMS.includes(targetRealm)) {
+      const totalWaves = targetRealm >= 15 ? 5 : 3;
+      setTribState({
+        targetRealm,
+        wave: 1,
+        totalWaves,
+        mitigationTurns: 0,
+        waveLog: [
+          tr(
+            lang,
+            `⚡ 九天劫云汇聚！冲击【${rNext.name}】需硬抗 ${totalWaves} 道雷劫！`,
+            `⚡ Tribulation clouds gather! Survive ${totalWaves} lightning waves to reach [${realmLabel(lang, targetRealm, rNext.name)}]!`
+          ),
+        ],
+      });
+      setActiveModal('tribulation');
       return;
     }
     setActiveModal('breakthrough');
@@ -632,30 +498,52 @@ export default function App() {
   const confirmBreakthrough = () => {
     if (!rNext) return;
     const isAutumn = S.season === 3;
-    let chance = rNext.baseChance + S.wit * 0.012 + S.btBoost;
+    const twBonus = getTribWeaponBonus().btBonus;
+    let chance = rNext.baseChance + S.wit * 0.012 + S.btBoost + twBonus;
     if (isAutumn) chance += 0.03;
     chance = Math.min(0.96, chance);
 
     if (Math.random() < chance) {
       playSound('breakthrough', isMuted);
-      addLog(`✦✦✦ 天门雷劫退去！恭喜你顺利突破至【${rNext.name}】！ ✦✦✦`, 'success');
+      addLog(
+        tr(
+          lang,
+          `✦✦✦ 天门雷劫退去！恭喜你顺利突破至【${rNext.name}】！ ✦✦✦`,
+          `✦✦✦ Breakthrough succeeded! Reached [${realmLabel(lang, S.realm + 1, rNext.name)}]! ✦✦✦`
+        ),
+        'success'
+      );
 
       if (S.realm + 1 === 6) {
-        addLog('✦ 筑基大道已成！已在【打坐纳灵】下方解锁【自动打坐】开关！', 'dao');
+        addLog(
+          tr(
+            lang,
+            '✦ 筑基大道已成！已在【打坐纳灵】下方解锁【自动打坐】开关！',
+            '✦ Foundation achieved! Auto-Meditate unlocked below Meditate!'
+          ),
+          'dao'
+        );
       }
 
-      setS(prev => ({
-        ...prev,
-        realm: prev.realm + 1,
-        cult: 0,
-        btBoost: 0,
-        hp: calcMaxHp(prev),
-        sp: calcMaxSp(prev)
-      }));
+      setS(prev => {
+        const nextState = { ...prev, realm: prev.realm + 1, cult: 0, btBoost: 0 };
+        return {
+          ...nextState,
+          hp: calcMaxHp(nextState),
+          sp: calcMaxSp(nextState),
+        };
+      });
     } else {
       playSound('fail', isMuted);
       const loss = Math.floor(S.cult * 0.5);
-      addLog(`突破失败...精气紊乱入魔，修为折损 -${loss}，气血受损。`, 'danger');
+      addLog(
+        tr(
+          lang,
+          `突破失败...精气紊乱入魔，修为折损 -${loss}，气血受损。`,
+          `Breakthrough failed... Lost -${loss} cultivation and took damage.`
+        ),
+        'danger'
+      );
 
       setS(prev => ({
         ...prev,
@@ -666,6 +554,140 @@ export default function App() {
     }
     setActiveModal(null);
     advanceTime({});
+  };
+
+  const resolveTribulationWave = (mode: 'endure' | 'shield' | 'pill') => {
+    if (!tribState) return;
+    const targetRealmObj = REALMS[tribState.targetRealm];
+    if (!targetRealmObj) return;
+
+    const maxHp = calcMaxHp();
+    const myDef = calcDef();
+    const twBonus = getTribWeaponBonus().btBonus;
+    let nextHp = S.hp;
+    let nextSp = S.sp;
+    let nextInv = [...S.inv];
+    let nextMit = tribState.mitigationTurns;
+    let waveReduction = 1;
+    let logPrefix = '';
+
+    if (mode === 'shield') {
+      if (nextSp < 20) {
+        addLog(tr(lang, '灵力不足 20，无法祭出金钟抗雷！', 'Need 20 SP for Golden Bell!'), 'danger');
+        return;
+      }
+      nextSp -= 20;
+      nextMit = Math.max(nextMit, 1);
+      waveReduction = 0.5;
+      logPrefix = tr(lang, '祭起金钟护体，', 'Raised Golden Bell, ');
+    } else if (mode === 'pill') {
+      const pillIdx = nextInv.findIndex(i => i.id === 'pill_trib' && i.qty > 0);
+      if (pillIdx === -1) {
+        addLog(tr(lang, '暂无【渡劫丹】可用！', 'No Tribulation Pill in bag!'), 'danger');
+        return;
+      }
+      nextInv = nextInv
+        .map(i => (i.id === 'pill_trib' ? { ...i, qty: i.qty - 1 } : { ...i }))
+        .filter(i => i.qty > 0);
+      nextHp = Math.min(maxHp, nextHp + Math.floor(maxHp * 0.28));
+      waveReduction = 0.35;
+      logPrefix = tr(lang, '服下渡劫丹，', 'Used Tribulation Pill, ');
+    } else if (nextMit > 0) {
+      waveReduction = 0.65;
+      nextMit -= 1;
+    }
+
+    const baseBolt = maxHp * (0.20 + tribState.wave * 0.06);
+    const mitigation = Math.max(0.28, 1 - Math.min(0.45, myDef / (myDef + 260)) - twBonus * 2);
+    const dmg = Math.max(8, Math.floor(baseBolt * mitigation * waveReduction * (0.9 + Math.random() * 0.2)));
+    nextHp = Math.max(0, nextHp - dmg);
+
+    setTribShake(true);
+    setTimeout(() => setTribShake(false), 380);
+
+    const waveLine = tr(
+      lang,
+      `第 ${tribState.wave}/${tribState.totalWaves} 道雷劫劈落！${logPrefix}承受 ${dmg} 雷伤。`,
+      `Wave ${tribState.wave}/${tribState.totalWaves}: ${logPrefix}took ${dmg} lightning DMG.`
+    );
+
+    if (nextHp <= 0) {
+      playSound('fail', isMuted);
+      const loss = Math.floor(S.cult * 0.45);
+      addLog(
+        tr(
+          lang,
+          `⚡ 雷劫难当！渡劫失败，修为折损 -${loss}，侥幸保住残躯。`,
+          `⚡ Overwhelmed by tribulation! Lost -${loss} cultivation.`
+        ),
+        'danger'
+      );
+      setS(prev => ({
+        ...prev,
+        inv: nextInv,
+        cult: Math.max(0, prev.cult - loss),
+        btBoost: 0,
+        hp: Math.max(10, Math.floor(maxHp * 0.25)),
+        sp: nextSp,
+      }));
+      setTribState(null);
+      setActiveModal(null);
+      advanceTime({});
+      return;
+    }
+
+    if (tribState.wave >= tribState.totalWaves) {
+      playSound('breakthrough', isMuted);
+      addLog(
+        tr(
+          lang,
+          `✦✦✦ 硬抗 ${tribState.totalWaves} 道天雷！成功渡劫突破至【${targetRealmObj.name}】！ ✦✦✦`,
+          `✦✦✦ Survived ${tribState.totalWaves} waves! Ascended to [${realmLabel(lang, tribState.targetRealm, targetRealmObj.name)}]! ✦✦✦`
+        ),
+        'success'
+      );
+      if (tribState.targetRealm === 6) {
+        addLog(
+          tr(
+            lang,
+            '✦ 筑基大道已成！已在【打坐纳灵】下方解锁【自动打坐】开关！',
+            '✦ Foundation achieved! Auto-Meditate unlocked below Meditate!'
+          ),
+          'dao'
+        );
+      }
+      setS(prev => {
+        const nextState = {
+          ...prev,
+          inv: nextInv,
+          realm: tribState.targetRealm,
+          cult: 0,
+          btBoost: 0,
+        };
+        return {
+          ...nextState,
+          hp: calcMaxHp(nextState),
+          sp: calcMaxSp(nextState),
+        };
+      });
+      setTribState(null);
+      setActiveModal(null);
+      advanceTime({});
+      return;
+    }
+
+    playSound('battle', isMuted);
+    setS(prev => ({ ...prev, inv: nextInv, hp: nextHp, sp: nextSp }));
+    setTribState(prev =>
+      prev
+        ? {
+            ...prev,
+            wave: prev.wave + 1,
+            mitigationTurns: nextMit,
+            waveLog: [...prev.waveLog, waveLine].slice(-5),
+          }
+        : null
+    );
   };
 
   const cmdGatherPrimal = () => {
@@ -771,6 +793,10 @@ export default function App() {
 
   const cmdAdventure = () => {
     playSound('click', isMuted);
+    if (activeBattle) {
+      addLog(tr(lang, '当前正处于交战之中，请先决出胜负或撤离！', 'Finish the current battle or flee first!'), 'system');
+      return;
+    }
     if (S.curZone === -1) {
       addLog('行者需先在“秘境”中任择一方玄奥结界，方可动身探索。', 'system');
       return;
@@ -782,7 +808,7 @@ export default function App() {
     }
 
     const currentFloor = S.zoneFloor + 1;
-    let nextInv = [...S.inv];
+    let nextInv = S.inv.map(i => ({ ...i }));
     let stoneGain = 0;
     let cultGain = 0;
     let nextFloor = S.zoneFloor;
@@ -791,103 +817,84 @@ export default function App() {
 
     const formBonus = getFormationBonus();
     const sectTech = getSectTechBonus();
-    const critTechBonus = sectTech.effect === 'crit' && sectTech.val ? sectTech.val * 100 : 0;
-    const critChance = ((formBonus.crit || 0) + critTechBonus) / 100;
     const expMult = 1 + (formBonus.battleExp || 0);
     const lootBoost = (formBonus.loot || 0) + (S.sect === 'beast' ? 0.1 : 0);
 
     if (currentFloor >= zone.floors) {
-      // Boss Fight
+      // Launch Turn-Based Boss Battle
       playSound('battle', isMuted);
       const boss = zone.boss;
-      const myAtk = calcAtk();
-      const myDef = calcDef();
-      const isCrit = Math.random() < critChance;
-      const effAtk = isCrit ? Math.floor(myAtk * 1.45) : myAtk;
-      const rounds = Math.ceil(boss.hp / Math.max(2, effAtk - boss.def * 0.4));
-      const dmg = Math.max(5, Math.floor((boss.atk * 1.5 - myDef * 0.35) * rounds * 0.5));
-
-      if (S.hp <= dmg) {
-        addLog(`不敌邪气滔天的首领【${boss.name}】！你遭受重击重伤倒地溃逃。`, 'danger');
-        advanceTime({
-          hp: Math.floor(calcMaxHp() * 0.1),
-          zoneFloor: 0,
-          curZone: -1,
-          exploreEnergy: S.exploreEnergy - 15
-        });
-        return;
-      }
-
-      // Defeated Boss
-      stoneGain = Math.floor(boss.stoneReward * (1 + lootBoost * 0.4));
-      cultGain = addCultivation(Math.floor(boss.cultReward * expMult));
-      const existing = nextInv.find(i => i.id === boss.loot);
-      if (existing) existing.qty++;
-      else nextInv.push({ id: boss.loot, qty: 1 });
-
-      addLog(`⚔ 经过艰苦鏖战${isCrit ? '（神识暴击破防）' : ''}，成功斩杀镇域凶兽【${boss.name}】！灵石 +${stoneGain}，修为 +${cultGain}！`, 'success');
-      const lootName = ITEMS.find(x => x.id === boss.loot)?.name || boss.loot;
-      addLog(`✦ 拾取本源至宝：获得【${lootName}】×1！`, 'gold');
-
-      let unlockedDone = [...S.achieved];
-      if (!unlockedDone.includes(`zone_${S.curZone}`)) {
-        unlockedDone.push(`zone_${S.curZone}`);
-      }
-
-      advanceTime({
-        stones: S.stones + stoneGain,
-        cult: S.cult + cultGain,
-        inv: nextInv,
-        zoneFloor: 0,
-        curZone: -1,
-        achieved: unlockedDone,
-        battleWins: S.battleWins + 1,
-        exploreEnergy: S.exploreEnergy - 15,
-        zonesCleared: unlockedDone.filter(x => x.startsWith('zone_')).length
+      setActiveBattle({
+        name: boss.name,
+        isBoss: true,
+        zoneIdx: S.curZone,
+        maxHp: boss.hp,
+        hp: boss.hp,
+        atk: boss.atk,
+        def: boss.def,
+        stoneReward: Math.floor(boss.stoneReward * (1 + lootBoost * 0.4)),
+        cultReward: Math.floor(boss.cultReward * expMult),
+        lootId: boss.loot,
+        round: 1,
+        shieldTurns: 0,
+        battleLog: [
+          {
+            text: tr(
+              lang,
+              `镇域首领【${boss.name}】现身！请施展功法迎战。`,
+              `Zone Boss [${boss.name}] appeared! Cast your skills to win.`
+            ),
+            tone: 'enemy',
+          },
+        ],
       });
+      addLog(`⚔ 遭遇镇域首领【${boss.name}】！进入回合交战。`, 'combat');
       return;
     }
 
     // Standard floor exploration
     let roll = Math.random();
     if (S.activeCompanion === 'hanli' && roll >= 0.50 && roll < 0.60) {
-      roll = 0.35; // Divert 10% of rolls into finding rare chests/items
+      roll = 0.35;
     }
     const chestThreshold = 0.50 + Math.min(0.22, lootBoost * 0.45);
-    if (roll < 0.25) {
-      // Mob Encounter
+    if (roll < 0.28) {
+      // Launch Turn-Based Monster Battle
       playSound('battle', isMuted);
       const possibleMonsters = MONSTERS.filter(m => m.zone === S.curZone);
       const mob = possibleMonsters[Math.floor(Math.random() * possibleMonsters.length)] || MONSTERS[0];
       const scaledHp = Math.floor(mob.hp * (1 + S.realm * 0.12));
       const scaledAtk = Math.floor(mob.atk * (1 + S.realm * 0.08));
-      const myAtk = calcAtk();
-      const myDef = calcDef();
-      const isCrit = Math.random() < critChance;
-      const effAtk = isCrit ? Math.floor(myAtk * 1.45) : myAtk;
+      const scaledDef = Math.floor(mob.def * (1 + S.realm * 0.06));
+      const stoneEst = Math.floor((mob.stone[0] + Math.random() * (mob.stone[1] - mob.stone[0])) * (1 + lootBoost * 0.4 + S.realm * 0.08));
+      const cultEst = Math.floor(mob.cult * 1.5 * expMult);
 
-      const rounds = Math.ceil(scaledHp / Math.max(4, effAtk - mob.def * 0.3));
-      const dmg = Math.max(2, Math.floor((scaledAtk - myDef * 0.2) * rounds * 0.4));
-
-      if (S.hp <= dmg) {
-        addLog(`遭遇魔化【${mob.name}】！重伤不敌，只得咬牙化血遁走。`, 'danger');
-        advanceTime({
-          hp: Math.max(1, S.hp - dmg),
-          zoneFloor: 0,
-          curZone: -1,
-          exploreEnergy: S.exploreEnergy - 15
-        });
-        return;
-      }
-
-      // Win Fight
-      stoneGain = Math.floor((mob.stone[0] + Math.random() * (mob.stone[1] - mob.stone[0])) * (1 + lootBoost * 0.4 + S.realm * 0.08));
-      cultGain = addCultivation(Math.floor(mob.cult * 1.5 * expMult));
-      
-      addLog(`⚔ 偶入凶煞怪林，迎击魔障【${mob.name}】${isCrit ? '（暴击斩落）' : ''}，将其一掌震毙！得灵石 +${stoneGain}，修为 +${cultGain}。`, 'combat');
-      nextFloor++;
+      setActiveBattle({
+        name: mob.name,
+        isBoss: false,
+        zoneIdx: S.curZone,
+        maxHp: scaledHp,
+        hp: scaledHp,
+        atk: scaledAtk,
+        def: scaledDef,
+        stoneReward: stoneEst,
+        cultReward: cultEst,
+        round: 1,
+        shieldTurns: 0,
+        battleLog: [
+          {
+            text: tr(
+              lang,
+              `遭遇【${mob.name}】，请选择普攻或施展功法！`,
+              `Encountered [${mob.name}]. Attack or cast a combat skill!`
+            ),
+            tone: 'info',
+          },
+        ],
+      });
+      addLog(`⚔ 遭遇妖魔【${mob.name}】！进入回合交战。`, 'combat');
+      return;
     } else if (roll < chestThreshold) {
-      // Find chest
       const lootList = zone.loot;
       const itemPick = lootList[Math.floor(Math.random() * lootList.length)] || lootList[0];
       const existing = nextInv.find(x => x.id === itemPick.id);
@@ -899,7 +906,6 @@ export default function App() {
       addFloat(itemPick.name, '#fbbf24');
       nextFloor++;
     } else {
-      // Pure essence
       stoneGain = Math.floor((zone.stoneRange[0] + Math.random() * (zone.stoneRange[1] - zone.stoneRange[0])) * (1 + S.realm * 0.06));
       cultGain = addCultivation(Math.floor(zone.cultRange[0] + Math.random() * (zone.cultRange[1] - zone.cultRange[0])));
 
@@ -915,6 +921,586 @@ export default function App() {
       zoneFloor: nextFloor,
       exploreEnergy: S.exploreEnergy - 15
     });
+  };
+
+  const performBattleAction = (actionId: string) => {
+    if (!activeBattle) return;
+    const maxHp = calcMaxHp();
+    const maxSp = calcMaxSp();
+    const myAtk = calcAtk();
+    const myDef = calcDef();
+    const formBonus = getFormationBonus();
+    const petBonus = getPetBonus();
+    const dh = getDaoHeartBonus();
+    const sectTech = getSectTechBonus();
+    const critTechBonus = sectTech.effect === 'crit' && sectTech.val ? sectTech.val * 100 : 0;
+    const critChance = ((formBonus.crit || 0) + critTechBonus) / 100 + (dh.critChance || 0);
+    const dodgeChance = Math.min(0.45, (formBonus.dodge || 0) / 100 + (petBonus.dodge || 0) + (dh.dodgeBonus || 0));
+    const spCostMult = Math.max(0.5, 1 + (dh.spCostBonus || 0));
+    const regenPct = (formBonus.regen || 0) + (S.heartMethods.some(h => h.id === 'hm_life') ? 0.05 : 0);
+    const spRegenBonus = (formBonus.spRegen || 0) + (petBonus.spRegen || 0) + (dh.spRegenBonus || 0);
+
+    let nextEnemyHp = activeBattle.hp;
+    let nextPlayerHp = S.hp;
+    let nextPlayerSp = S.sp;
+    let nextShieldTurns = activeBattle.shieldTurns;
+    const newEntries: ActiveBattle['battleLog'] = [];
+
+    if (actionId === 'basic') {
+      playSound('battle', isMuted);
+      const isCrit = Math.random() < critChance;
+      const rawDmg = Math.max(4, myAtk - activeBattle.def * 0.35);
+      const dmg = Math.floor(rawDmg * (isCrit ? 1.55 : 1) * (0.92 + Math.random() * 0.16));
+      nextEnemyHp = Math.max(0, nextEnemyHp - dmg);
+      const spBack = Math.min(maxSp - nextPlayerSp, 8);
+      nextPlayerSp = Math.min(maxSp, nextPlayerSp + 8);
+      newEntries.push({
+        text: tr(
+          lang,
+          `普攻命中${isCrit ? '（暴击！）' : ''}，造成 ${dmg} 伤害${spBack > 0 ? `，回灵 +${spBack}` : ''}。`,
+          `Basic attack${isCrit ? ' (CRIT!)' : ''} dealt ${dmg} DMG${spBack > 0 ? `, +${spBack} SP` : ''}.`
+        ),
+        tone: 'player',
+      });
+    } else {
+      const sk = SKILLS.find(x => x.id === actionId);
+      if (!sk) return;
+      const unlocked = S.realm >= sk.minRealm || S.skills.includes(sk.id);
+      if (!unlocked) return;
+      const cost = Math.max(1, Math.floor(sk.spCost * spCostMult));
+      if (nextPlayerSp < cost) {
+        addLog(tr(lang, `灵力不足！施展【${sk.name}】需 ${cost} 灵力。`, `Not enough SP! [${SKILL_EN[sk.id]?.name || sk.name}] needs ${cost} SP.`), 'danger');
+        return;
+      }
+      nextPlayerSp -= cost;
+      const lv = S.skillLv?.[sk.id] || 1;
+      const lvMult = 1 + (lv - 1) * 0.18;
+      const skLabel = lang === 'en' ? (SKILL_EN[sk.id]?.name || sk.name) : sk.name;
+
+      if (sk.healPct) {
+        playSound('meditate', isMuted);
+        const healAmt = Math.floor(maxHp * sk.healPct * lvMult);
+        nextPlayerHp = Math.min(maxHp, nextPlayerHp + healAmt);
+        newEntries.push({
+          text: tr(lang, `施展【${skLabel}】，气血回复 +${healAmt}！`, `Cast [${skLabel}], healed +${healAmt} HP!`),
+          tone: 'heal',
+        });
+      } else if (sk.shield) {
+        playSound('meditate', isMuted);
+        nextShieldTurns = 2 + (lv >= 4 ? 1 : 0);
+        newEntries.push({
+          text: tr(lang, `祭出【${skLabel}】，金光护体 ${nextShieldTurns} 回合（减伤45%）！`, `Cast [${skLabel}], Shield active for ${nextShieldTurns} turns (-45% DMG)!`),
+          tone: 'heal',
+        });
+      } else if (sk.trueDmg) {
+        playSound('breakthrough', isMuted);
+        const isCrit = Math.random() < critChance;
+        const dmg = Math.floor((sk.trueDmg * lvMult + myAtk * 0.9) * (isCrit ? 1.45 : 1));
+        nextEnemyHp = Math.max(0, nextEnemyHp - dmg);
+        newEntries.push({
+          text: tr(lang, `施展【${skLabel}】${isCrit ? '（暴击！）' : ''}，无视防御造成 ${dmg} 真实伤害！`, `Cast [${skLabel}]${isCrit ? ' (CRIT!)' : ''}, dealt ${dmg} true DMG!`),
+          tone: 'gold',
+        });
+      } else {
+        playSound('battle', isMuted);
+        let elemMult = 1;
+        if (sk.id === 'fire') {
+          if (S.heartMethods.some(h => h.id === 'hm_blaze')) elemMult += 0.2;
+          if (petBonus.fireDmgPet) elemMult += petBonus.fireDmgPet;
+        } else if (sk.id === 'ice' && S.heartMethods.some(h => h.id === 'hm_frost')) {
+          elemMult += 0.2;
+        } else if (sk.id === 'thunder' && S.heartMethods.some(h => h.id === 'hm_violet')) {
+          elemMult += 0.25;
+        }
+        const isCrit = Math.random() < critChance;
+        const baseDmg = Math.max(6, myAtk * (sk.dmgMult || 1.4) * lvMult * elemMult - activeBattle.def * 0.25);
+        const dmg = Math.floor(baseDmg * (isCrit ? 1.5 : 1) * (0.94 + Math.random() * 0.14));
+        nextEnemyHp = Math.max(0, nextEnemyHp - dmg);
+
+        let drainMsg = '';
+        if (sk.drainPct) {
+          const healAmt = Math.floor(dmg * sk.drainPct);
+          nextPlayerHp = Math.min(maxHp, nextPlayerHp + healAmt);
+          drainMsg = tr(lang, `，吸血 +${healAmt}`, `, drained +${healAmt} HP`);
+        }
+        newEntries.push({
+          text: tr(lang, `施展【${skLabel}】${isCrit ? '（暴击！）' : ''}，造成 ${dmg} 伤害${drainMsg}！`, `Cast [${skLabel}]${isCrit ? ' (CRIT!)' : ''}, dealt ${dmg} DMG${drainMsg}!`),
+          tone: 'player',
+        });
+      }
+    }
+
+    // Check Victory
+    if (nextEnemyHp <= 0) {
+      playSound('loot', isMuted);
+      const cultGain = addCultivation(activeBattle.cultReward);
+      let nextInv = S.inv.map(i => ({ ...i }));
+      let unlockedDone = [...S.achieved];
+      let nextFloor = S.zoneFloor + 1;
+      let nextZone = S.curZone;
+
+      if (activeBattle.isTower) {
+        const clearedFloor = activeBattle.towerFloor || S.towerFloor || 1;
+        const nextTowerFloor = clearedFloor + 1;
+        const nextBest = Math.max(S.towerBestFloor || 0, clearedFloor);
+        let karmaGain = 0;
+        if (activeBattle.isBoss) {
+          karmaGain = 1;
+          const orePool = ['ore_cold_iron', 'ore_star_silver', 'ore_flame_gold', 'ore_void_jade'];
+          const oreId = orePool[Math.min(orePool.length - 1, Math.floor(clearedFloor / 10))];
+          const ex = nextInv.find(i => i.id === oreId);
+          if (ex) ex.qty += 2;
+          else nextInv.push({ id: oreId, qty: 2 });
+          const oreName = itemName(lang, oreId, ITEMS.find(x => x.id === oreId)?.name || oreId);
+          addLog(
+            tr(
+              lang,
+              `✦ 镇压妖塔第 ${clearedFloor} 层首领！获因果功德 +1、【${oreName}】×2，灵石 +${activeBattle.stoneReward}！`,
+              `✦ Cleared Demon Tower Floor ${clearedFloor} Boss! +1 Karma, ${oreName}×2, +${activeBattle.stoneReward} stones!`
+            ),
+            'gold'
+          );
+          addFloat(`+1 ${tr(lang, '功德', 'Karma')}`, '#fbbf24');
+        } else {
+          addLog(
+            tr(
+              lang,
+              `⚔ 闯过无尽妖塔第 ${clearedFloor} 层！灵石 +${activeBattle.stoneReward}，修为 +${cultGain}。`,
+              `⚔ Cleared Demon Tower Floor ${clearedFloor}! +${activeBattle.stoneReward} stones, +${cultGain} cult.`
+            ),
+            'combat'
+          );
+        }
+        setAutoBattle(false);
+        setBattleFx('none');
+        setActiveBattle(null);
+        advanceTime({
+          hp: Math.min(maxHp, nextPlayerHp),
+          sp: Math.min(maxSp, nextPlayerSp),
+          stones: S.stones + activeBattle.stoneReward,
+          totalStones: S.totalStones + activeBattle.stoneReward,
+          cult: S.cult + cultGain,
+          inv: nextInv,
+          towerFloor: nextTowerFloor,
+          towerBestFloor: nextBest,
+          karma: (S.karma || 0) + karmaGain,
+          battleWins: S.battleWins + 1,
+          totalBattles: S.totalBattles + 1,
+        });
+        return;
+      }
+
+      if (activeBattle.isBoss) {
+        if (activeBattle.lootId) {
+          const ex = nextInv.find(i => i.id === activeBattle.lootId);
+          if (ex) ex.qty++;
+          else nextInv.push({ id: activeBattle.lootId, qty: 1 });
+          const lootName = ITEMS.find(x => x.id === activeBattle.lootId)?.name || activeBattle.lootId;
+          addLog(`✦ 拾取首领至宝：【${lootName}】×1！`, 'gold');
+        }
+        if (!unlockedDone.includes(`zone_${activeBattle.zoneIdx}`)) {
+          unlockedDone.push(`zone_${activeBattle.zoneIdx}`);
+        }
+        addLog(`⚔ 斩杀镇域首领【${activeBattle.name}】！灵石 +${activeBattle.stoneReward}，修为 +${cultGain}。`, 'success');
+        nextFloor = 0;
+        nextZone = -1;
+      } else {
+        addLog(`⚔ 击败【${activeBattle.name}】！灵石 +${activeBattle.stoneReward}，修为 +${cultGain}。`, 'combat');
+      }
+
+      if (nextZone === -1 || Math.max(0, S.exploreEnergy - 15) < 15) {
+        setAutoBattle(false);
+      }
+      setBattleFx('none');
+      setActiveBattle(null);
+      advanceTime({
+        hp: Math.min(maxHp, nextPlayerHp),
+        sp: Math.min(maxSp, nextPlayerSp),
+        stones: S.stones + activeBattle.stoneReward,
+        totalStones: S.totalStones + activeBattle.stoneReward,
+        cult: S.cult + cultGain,
+        inv: nextInv,
+        zoneFloor: nextFloor,
+        curZone: nextZone,
+        achieved: unlockedDone,
+        battleWins: S.battleWins + 1,
+        totalBattles: S.totalBattles + 1,
+        exploreEnergy: Math.max(0, S.exploreEnergy - 15),
+        zonesCleared: unlockedDone.filter(x => x.startsWith('zone_')).length,
+      });
+      return;
+    }
+
+    // Enemy Turn
+    const dodged = Math.random() < dodgeChance;
+    if (dodged) {
+      newEntries.push({
+        text: tr(lang, `身化流影，灵巧闪避了【${activeBattle.name}】的攻势！`, `Dodged [${activeBattle.name}]'s attack!`),
+        tone: 'heal',
+      });
+    } else {
+      const rawEnemyDmg = Math.max(2, activeBattle.atk * (activeBattle.isBoss ? 1.15 : 1) - myDef * 0.38);
+      const mitigated = nextShieldTurns > 0 ? Math.floor(rawEnemyDmg * 0.55) : Math.floor(rawEnemyDmg);
+      const finalEnemyDmg = Math.max(1, Math.floor(mitigated * (0.9 + Math.random() * 0.2)));
+      nextPlayerHp = Math.max(0, nextPlayerHp - finalEnemyDmg);
+      newEntries.push({
+        text: tr(
+          lang,
+          `【${activeBattle.name}】反击，造成 ${finalEnemyDmg} 伤害${nextShieldTurns > 0 ? '（护盾减免）' : ''}。`,
+          `[${activeBattle.name}] struck back for ${finalEnemyDmg} DMG${nextShieldTurns > 0 ? ' (Shielded)' : ''}.`
+        ),
+        tone: 'enemy',
+      });
+    }
+
+    if (nextShieldTurns > 0) nextShieldTurns -= 1;
+
+    // Passive Regen
+    if (nextPlayerHp > 0 && regenPct > 0) {
+      const healTick = Math.max(1, Math.floor(maxHp * regenPct));
+      nextPlayerHp = Math.min(maxHp, nextPlayerHp + healTick);
+    }
+    if (spRegenBonus > 0) {
+      nextPlayerSp = Math.min(maxSp, nextPlayerSp + Math.max(1, Math.floor(maxSp * spRegenBonus * 0.2)));
+    }
+
+    // Check Defeat
+    if (nextPlayerHp <= 0) {
+      playSound('fail', isMuted);
+      addLog(
+        activeBattle.isTower
+          ? tr(lang, `妖塔第 ${activeBattle.towerFloor || 1} 层不敌【${activeBattle.name}】，暂且退回疗伤。`, `Defeated on Tower Floor ${activeBattle.towerFloor || 1} by [${activeBattle.name}].`)
+          : `不敌【${activeBattle.name}】，重伤遁逃回洞府！`,
+        'danger'
+      );
+      setBattleFx('none');
+      setAutoBattle(false);
+      setActiveBattle(null);
+      advanceTime(
+        activeBattle.isTower
+          ? {
+              hp: Math.max(1, Math.floor(maxHp * 0.25)),
+              sp: Math.min(maxSp, nextPlayerSp),
+              totalBattles: S.totalBattles + 1,
+            }
+          : {
+              hp: Math.max(1, Math.floor(maxHp * 0.15)),
+              sp: Math.min(maxSp, nextPlayerSp),
+              zoneFloor: 0,
+              curZone: -1,
+              totalBattles: S.totalBattles + 1,
+              exploreEnergy: Math.max(0, S.exploreEnergy - 15),
+            }
+      );
+      return;
+    }
+
+    setBattleFx(newEntries.some(e => e.tone === 'enemy') ? 'playerHit' : newEntries.some(e => e.tone === 'gold') ? 'crit' : newEntries.some(e => e.tone === 'heal') ? 'heal' : 'enemyHit');
+    setTimeout(() => setBattleFx('none'), 380);
+    setS(prev => ({ ...prev, hp: nextPlayerHp, sp: nextPlayerSp }));
+    setActiveBattle(prev =>
+      prev
+        ? {
+            ...prev,
+            hp: nextEnemyHp,
+            round: prev.round + 1,
+            shieldTurns: nextShieldTurns,
+            battleLog: [...prev.battleLog, ...newEntries].slice(-5),
+          }
+        : null
+    );
+  };
+
+  const useBattlePill = (pillId: string) => {
+    if (!activeBattle) return;
+    const item = ITEMS.find(x => x.id === pillId);
+    const invItem = S.inv.find(i => i.id === pillId && i.qty > 0);
+    if (!item || !invItem) return;
+
+    const maxHp = calcMaxHp();
+    const maxSp = calcMaxSp();
+    const yaoyiMult = S.activeCompanion === 'yaoyi' ? 1.15 : 1.0;
+    let nextHp = S.hp;
+    let nextSp = S.sp;
+    let msg = '';
+
+    if (item.effect === 'heal') {
+      const amt = Math.floor(item.val * yaoyiMult);
+      nextHp = Math.min(maxHp, nextHp + amt);
+      msg = tr(lang, `服下【${item.name}】，生命 +${amt}！`, `Used [${itemName(lang, item.id, item.name)}], +${amt} HP!`);
+    } else if (item.effect === 'spHeal' || item.effect === 'spBoost') {
+      const amt = Math.floor(item.val * yaoyiMult);
+      nextSp = Math.min(maxSp, nextSp + amt);
+      msg = tr(lang, `服下【${item.name}】，灵力 +${amt}！`, `Used [${itemName(lang, item.id, item.name)}], +${amt} SP!`);
+    } else if (item.effect === 'fullHeal') {
+      nextHp = maxHp;
+      nextSp = maxSp;
+      msg = tr(lang, `服下【${item.name}】，气血灵力尽复！`, `Used [${itemName(lang, item.id, item.name)}], HP & SP restored!`);
+    } else {
+      return;
+    }
+
+    const nextInv = S.inv
+      .map(i => (i.id === pillId ? { ...i, qty: i.qty - 1 } : { ...i }))
+      .filter(i => i.qty > 0);
+
+    playSound('meditate', isMuted);
+    setBattleFx('heal');
+    setTimeout(() => setBattleFx('none'), 380);
+    setS(prev => ({ ...prev, inv: nextInv, hp: nextHp, sp: nextSp }));
+    setActiveBattle(prev =>
+      prev
+        ? { ...prev, battleLog: [...prev.battleLog, { text: msg, tone: 'heal' }].slice(-5) }
+        : null
+    );
+  };
+
+  const fleeBattle = () => {
+    if (!activeBattle) return;
+    playSound('click', isMuted);
+    addLog(tr(lang, `施展遁术脱离【${activeBattle.name}】战局。`, `Fled from [${MONSTER_EN[activeBattle.name] || activeBattle.name}].`), 'system');
+    setAutoBattle(false);
+    setActiveBattle(null);
+    advanceTime({
+      exploreEnergy: Math.max(0, S.exploreEnergy - 8),
+    });
+  };
+
+  // Auto-battle loop (uses fresh refs via effect deps)
+  const autoBattleFnRef = useRef<() => void>(() => {});
+  autoBattleFnRef.current = () => {
+    if (!autoBattle) return;
+    if (activeModal) return;
+    if (!activeBattle) {
+      if (activeTab === 'adventure' && S.curZone !== -1 && S.exploreEnergy >= 15) {
+        cmdAdventure();
+      } else {
+        setAutoBattle(false);
+      }
+      return;
+    }
+    const maxHp = calcMaxHp();
+    const maxSp = calcMaxSp();
+    const hpRatio = S.hp / Math.max(1, maxHp);
+    const spRatio = S.sp / Math.max(1, maxSp);
+
+    // 1. Auto-heal with pill if low HP
+    if (hpRatio < 0.35) {
+      const healPill = ['herb_spirit', 'herb_adv', 'herb', 'pill_life'].find(id =>
+        S.inv.some(i => i.id === id && i.qty > 0)
+      );
+      if (healPill) {
+        useBattlePill(healPill);
+        return;
+      }
+      const healSkill = SKILLS.find(x => x.id === 'heal');
+      if (healSkill && (S.realm >= healSkill.minRealm || S.skills.includes('heal')) && S.sp >= healSkill.spCost) {
+        performBattleAction('heal');
+        return;
+      }
+    }
+
+    // 2. Auto-SP pill if low SP
+    if (spRatio < 0.2) {
+      const spPill = ['pill_soul', 'pill_qi', 'pill_spirit'].find(id =>
+        S.inv.some(i => i.id === id && i.qty > 0)
+      );
+      if (spPill) {
+        useBattlePill(spPill);
+        return;
+      }
+    }
+
+    // 3. Shield on boss if unshielded
+    const shieldSk = SKILLS.find(x => x.id === 'shield');
+    if (
+      activeBattle.isBoss &&
+      activeBattle.shieldTurns === 0 &&
+      shieldSk &&
+      (S.realm >= shieldSk.minRealm || S.skills.includes('shield')) &&
+      S.sp >= shieldSk.spCost
+    ) {
+      performBattleAction('shield');
+      return;
+    }
+
+    // 4. Cast strongest unlocked attacking skill if SP allows
+    const attackOrder = ['void', 'thunder', 'sword', 'ice', 'soul', 'fire'];
+    for (const sid of attackOrder) {
+      const sk = SKILLS.find(x => x.id === sid);
+      if (!sk) continue;
+      if ((S.realm >= sk.minRealm || S.skills.includes(sid)) && S.sp >= sk.spCost) {
+        performBattleAction(sid);
+        return;
+      }
+    }
+
+    // 5. Fallback to basic strike
+    performBattleAction('basic');
+  };
+
+  useEffect(() => {
+    if (!autoBattle) return;
+    const id = window.setTimeout(() => {
+      autoBattleFnRef.current();
+    }, 680);
+    return () => window.clearTimeout(id);
+  }, [autoBattle, activeBattle, S.hp, S.sp, S.curZone, activeModal, activeTab]);
+
+  const evolvePet = (petId: string) => {
+    const evo = PET_EVOLUTIONS.find(e => e.id === petId);
+    if (!evo) return;
+    const owned = S.pets.find(p => p.id === petId);
+    if (!owned) return;
+    if (owned.lv < evo.reqLv) {
+      addLog(tr(lang, `灵宠等级不足！进阶需达到 Lv.${evo.reqLv}。`, `Pet level too low! Requires Lv.${evo.reqLv}.`), 'danger');
+      return;
+    }
+    if (S.stones < evo.cost) {
+      addLog(tr(lang, `灵石不足！进阶需要 ${evo.cost} 灵石。`, `Not enough stones! Needs ${evo.cost}.`), 'danger');
+      return;
+    }
+    playSound('breakthrough', isMuted);
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones - evo.cost,
+      pets: prev.pets.map(p => (p.id === petId ? { ...p, id: evo.next } : p)),
+      activePet: prev.activePet === petId ? evo.next : prev.activePet,
+      achieved: prev.achieved.includes('pet_master') ? prev.achieved : [...prev.achieved, 'pet_master'],
+    }));
+    addLog(`✦✦ ${tr(lang, `灵宠血脉觉醒，成功进阶为【${evo.name}】！`, `Pet evolved into [${PET_EN[evo.next]?.name || evo.name}]!`)} ✦✦`, 'gold');
+    addFloat(`进阶 · ${PET_EN[evo.next]?.name || evo.name}`, '#fbbf24');
+  };
+
+  const claimAchievement = (achId: string, reward: number) => {
+    const claimed = S.claimedAchievements || [];
+    if (claimed.includes(achId)) return;
+    playSound('loot', isMuted);
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones + reward,
+      totalStones: prev.totalStones + reward,
+      claimedAchievements: [...(prev.claimedAchievements || []), achId],
+    }));
+    addLog(tr(lang, `✦ 领取功德奖励：灵石 +${reward}！`, `✦ Claimed achievement reward: +${reward} Stones!`), 'gold');
+    addFloat(`+${reward} ${tr(lang, '灵石', 'Stones')}`, '#fbbf24');
+  };
+
+  const claimAllAchievements = (items: { id: string; reward: number }[]) => {
+    if (items.length === 0) return;
+    const total = items.reduce((s, x) => s + x.reward, 0);
+    playSound('breakthrough', isMuted);
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones + total,
+      totalStones: prev.totalStones + total,
+      claimedAchievements: [...new Set([...(prev.claimedAchievements || []), ...items.map(x => x.id)])],
+    }));
+    addLog(tr(lang, `✦ 一键领取 ${items.length} 项功德奖励：灵石 +${total}！`, `✦ Claimed ${items.length} achievements: +${total} Stones!`), 'gold');
+    addFloat(`+${total} ${tr(lang, '灵石', 'Stones')}`, '#fbbf24');
+  };
+
+  const upgradeSkill = (skillId: string) => {
+    const sk = SKILLS.find(x => x.id === skillId);
+    if (!sk) return;
+    const unlocked = S.realm >= sk.minRealm || S.skills.includes(skillId);
+    if (!unlocked) {
+      addLog(tr(lang, `境界不足！需达到 ${REALMS[sk.minRealm].name}。`, `Realm too low! Requires ${REALMS[sk.minRealm].name}.`), 'danger');
+      return;
+    }
+    const curLv = S.skillLv?.[skillId] || 1;
+    if (curLv >= sk.maxLevel) return;
+    const cost = curLv * (220 + sk.minRealm * 70);
+    if (S.stones < cost) {
+      addLog(tr(lang, `灵石不足！参悟升级需要 ${cost} 灵石。`, `Not enough stones! Needs ${cost} stones.`), 'danger');
+      return;
+    }
+    playSound('breakthrough', isMuted);
+    const nextSkills = S.skills.includes(skillId) ? S.skills : [...S.skills, skillId];
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones - cost,
+      skills: nextSkills,
+      skillLv: { ...prev.skillLv, [skillId]: curLv + 1 },
+    }));
+    addLog(tr(lang, `✦ 功法精进！【${sk.name}】升至 Lv.${curLv + 1}！`, `✦ Upgraded [${SKILL_EN[sk.id]?.name || sk.name}] to Lv.${curLv + 1}!`), 'gold');
+    addFloat(`${sk.name} Lv.${curLv + 1}`, '#a78bfa');
+  };
+
+  // Herb Garden (灵药园)
+  const unlockGarden = () => {
+    if ((S.gardenPlot || 0) >= 1) return;
+    if (S.stones < 300) {
+      addLog(tr(lang, '开辟灵药园需要 300 灵石。', 'Opening the Herb Garden requires 300 stones.'), 'danger');
+      return;
+    }
+    playSound('breakthrough', isMuted);
+    setS(prev => ({ ...prev, stones: prev.stones - 300, gardenPlot: 1, gardenTurnsLeft: 0 }));
+    addLog(tr(lang, '✦ 洞府开辟【灵药园】成功！可播种灵草被动培育灵材。', '✦ Herb Garden unlocked! Plant seeds to harvest herbs passively.'), 'success');
+  };
+
+  const plantGarden = () => {
+    if (S.gardenPlot !== 1) return;
+    if (S.stones < 30) {
+      addLog(tr(lang, '播种灵籽需要 30 灵石。', 'Planting seeds requires 30 stones.'), 'danger');
+      return;
+    }
+    playSound('click', isMuted);
+    setS(prev => ({ ...prev, stones: prev.stones - 30, gardenPlot: 2, gardenTurnsLeft: 6 }));
+    addLog(tr(lang, '🌱 灵籽落土，预计 6 回合后成熟可采。', '🌱 Seeds planted! Ready to harvest in 6 turns.'), 'info');
+  };
+
+  const harvestGarden = () => {
+    if (S.gardenPlot !== 2 || (S.gardenTurnsLeft ?? 0) > 0) return;
+    playSound('loot', isMuted);
+    const herbYield = 3 + S.caveLv;
+    let nextInv = S.inv.map(i => ({ ...i }));
+    const addToInv = (id: string, qty: number) => {
+      const ex = nextInv.find(i => i.id === id);
+      if (ex) ex.qty += qty;
+      else nextInv.push({ id, qty });
+    };
+    addToInv('herb', herbYield);
+    const bonusLogs: string[] = [`灵草×${herbYield}`];
+    if (Math.random() < 0.45 + S.caveLv * 0.05) {
+      addToInv('herb_adv', 1);
+      bonusLogs.push('灵芝×1');
+    }
+    if (Math.random() < 0.15 + S.caveLv * 0.04) {
+      addToInv('herb_spirit', 1);
+      bonusLogs.push('仙灵草×1');
+    }
+    if (Math.random() < 0.20 + S.caveLv * 0.03) {
+      addToInv('ore_cold_iron', 1);
+      bonusLogs.push('寒铁矿×1');
+    }
+    setS(prev => ({ ...prev, inv: nextInv, gardenPlot: 1, gardenTurnsLeft: 0 }));
+    addLog(`✦ 灵药园大丰收！获得：${bonusLogs.join('、')}。`, 'gold');
+    addFloat(`收获 ${bonusLogs[0]}`, '#34d399');
+  };
+
+  // Tribulation Weapons (本命渡劫神兵)
+  const buyTribulationWeapon = (tw: typeof TRIBULATION_WEAPONS[0]) => {
+    if (S.realm < 12) {
+      addLog(tr(lang, '元婴方能祭炼本命渡劫神兵！（需元婴初期）', 'Reach Nascent Soul (Realm 12) to unlock Tribulation Weapons!'), 'danger');
+      return;
+    }
+    if (S.tribulationWeapons?.[tw.id]) {
+      addLog(tr(lang, '此本命神兵已祭炼认主。', 'Already forged and bound.'), 'system');
+      return;
+    }
+    if (S.stones < tw.price) {
+      addLog(tr(lang, `灵石不足！祭炼【${tw.name}】需 ${tw.price} 灵石。`, `Not enough stones! Needs ${tw.price}.`), 'danger');
+      return;
+    }
+    playSound('breakthrough', isMuted);
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones - tw.price,
+      tribulationWeapons: { ...(prev.tribulationWeapons || {}), [tw.id]: true },
+    }));
+    addLog(`✦✦ 本命神兵【${tw.name}】认主！战力暴涨且破境/渡劫成功率 +3%！✦✦`, 'gold');
+    addFloat(`本命 · ${tw.name}`, '#fbbf24');
   };
 
   // Sect functions
@@ -1613,14 +2199,6 @@ export default function App() {
   // Cave Dwelling Upgrades & Seclusion (闭关潜修)
   const SECLUSION_TICK_MS = 30000;
 
-  const formatCountdown = (ms: number) => {
-    const totalSec = Math.max(0, Math.floor(ms / 1000));
-    const h = Math.floor(totalSec / 3600);
-    const m = Math.floor((totalSec % 3600) / 60);
-    const s = totalSec % 60;
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-  };
-
   const getSeclusionRates = (state = S) => {
     const cave = CAVE_LEVELS[state.caveLv] || CAVE_LEVELS[0];
     const eff = calcEff(state);
@@ -1741,8 +2319,8 @@ export default function App() {
     ? '闭关潜修中已暂停'
     : S.curZone !== -1
     ? '秘境探索战斗中已暂停'
-    : S.tribulationActive || activeModal === 'breakthrough'
-    ? '破境试炼中已暂停'
+    : S.tribulationActive || activeModal === 'breakthrough' || activeModal === 'tribulation'
+    ? tr(lang, '破境试炼中已暂停', 'Paused during breakthrough')
     : null;
   const autoMeditateRunning = autoMeditateUnlocked && autoMeditateEnabled && !autoMeditatePauseReason;
 
@@ -2068,7 +2646,7 @@ export default function App() {
           nextExp -= nextLv * 60;
           nextLv += 1;
           nextAffinity += 3;
-          addLog(`★ 灵宠【${PET_TYPES.find(x => x.id === p.id)?.name}】吃饱灵丸，实力突破升级至 Lv ${nextLv}！`, 'success');
+          addLog(`★ 灵宠【${resolvePetMeta(p.id)?.name || p.id}】吃饱灵丸，实力突破升级至 Lv ${nextLv}！`, 'success');
         }
         return { ...p, lv: nextLv, exp: nextExp, affinity: nextAffinity };
       }
@@ -2084,7 +2662,7 @@ export default function App() {
     const nextPet = S.activePet === petId ? null : petId;
     setS(prev => ({ ...prev, activePet: nextPet }));
     if (nextPet) {
-      const petName = PET_TYPES.find(x => x.id === petId)?.name || '神裔';
+      const petName = resolvePetMeta(petId)?.name || '神裔';
       addLog(`✦ 驱指飞出神兽契约！【${petName}】伏首随行出击！`, 'success');
       addFloat(`✨ ${petName} 战吼出击！`, '#c084fc');
     } else {
@@ -2148,8 +2726,141 @@ export default function App() {
     }));
   };
 
-  // Artifact Crafting, Enhancing & Enchantments
-  const craftArtifact = (bp: ArtifactBlueprint) => {
+  // Endless Demon Tower battle starter
+  const startTowerBattle = () => {
+    if (activeBattle) return;
+    const floor = S.towerFloor || 1;
+    const isBoss = floor % 5 === 0;
+    const karmaBonus = getKarmaBonus(S);
+    const mobPool = MONSTERS.filter(m => m.name !== '野狼' || floor <= 5);
+    const mob = mobPool[floor % mobPool.length] || MONSTERS[0];
+    const nameZh = isBoss ? `妖塔镇守·${mob.name}` : mob.name;
+    const hp = Math.floor((90 + floor * 38 + Math.pow(floor, 1.35) * 14) * (isBoss ? 2.1 : 1));
+    const atk = Math.floor((14 + floor * 5.2 + Math.pow(floor, 1.15) * 2.2) * (isBoss ? 1.35 : 1));
+    const def = Math.floor((6 + floor * 2.6) * (isBoss ? 1.3 : 1));
+    const stoneReward = Math.floor((45 + floor * 26) * (isBoss ? 2.6 : 1) * karmaBonus.stoneMult);
+    const cultReward = Math.floor((60 + floor * 35) * (isBoss ? 2.4 : 1));
+
+    playSound('battle', isMuted);
+    setActiveBattle({
+      name: nameZh,
+      isBoss,
+      isTower: true,
+      towerFloor: floor,
+      zoneIdx: -1,
+      maxHp: hp,
+      hp,
+      atk,
+      def,
+      stoneReward,
+      cultReward,
+      round: 1,
+      shieldTurns: 0,
+      battleLog: [
+        {
+          text: tr(
+            lang,
+            `踏入无尽妖塔第 ${floor} 层，遭遇${isBoss ? '首领' : ''}【${nameZh}】！`,
+            `Entered Demon Tower Floor ${floor}, facing ${isBoss ? 'Boss ' : ''}[${MONSTER_EN[mob.name] || mob.name}]!`
+          ),
+          tone: isBoss ? 'enemy' : 'info',
+        },
+      ],
+    });
+  };
+
+  // Reincarnation Prestige & Karma Perks
+  const doReincarnate = () => {
+    if (S.realm < 18) return;
+    const earned = calcReincarnationKarma(S);
+    const nextKarma = (S.karma || 0) + earned;
+    const nextReinc = (S.reincarnations || 0) + 1;
+    const startLv = S.karmaPerks?.karma_start || 0;
+    const startStones = INITIAL_STATE.stones + startLv * 500;
+    const startHerbs = 3 + startLv * 5;
+    const nextInv = INITIAL_STATE.inv.map(i =>
+      i.id === 'herb' ? { ...i, qty: startHerbs } : { ...i }
+    );
+    playSound('breakthrough', isMuted);
+    setActiveBattle(null);
+    setAutoBattle(false);
+    setS(prev => ({
+      ...INITIAL_STATE,
+      inv: nextInv,
+      stones: startStones,
+      totalStones: startStones,
+      achieved: prev.achieved,
+      claimedAchievements: prev.claimedAchievements || [],
+      tribulationWeapons: prev.tribulationWeapons || {},
+      towerBestFloor: prev.towerBestFloor || 0,
+      karmaPerks: prev.karmaPerks || {},
+      karma: nextKarma,
+      reincarnations: nextReinc,
+      lastActiveAt: Date.now(),
+    }));
+    setShowReincModal(false);
+    addLog(
+      tr(
+        lang,
+        `✦ 第 ${nextReinc} 世轮回重修！获得因果功德 +${earned}，初始灵石 ${startStones}。`,
+        `✦ Reincarnated (#${nextReinc})! Earned +${earned} Karma. Starting stones: ${startStones}.`
+      ),
+      'gold'
+    );
+    addFloat(`+${earned} ${tr(lang, '功德', 'Karma')}`, '#fbbf24');
+  };
+
+  const buyKarmaPerk = (perkId: string) => {
+    const perk = KARMA_PERKS.find(p => p.id === perkId);
+    if (!perk) return;
+    const curLv = S.karmaPerks?.[perkId] || 0;
+    if (curLv >= perk.maxLv) return;
+    const cost = perk.baseCost + curLv * perk.costStep;
+    if ((S.karma || 0) < cost) return;
+    playSound('loot', isMuted);
+    setS(prev => ({
+      ...prev,
+      karma: (prev.karma || 0) - cost,
+      karmaPerks: { ...(prev.karmaPerks || {}), [perkId]: curLv + 1 },
+    }));
+    addLog(
+      tr(
+        lang,
+        `✦ 参悟因果天赋【${perk.name}】升至 Lv.${curLv + 1}！`,
+        `✦ Upgraded Karma Perk [${KARMA_PERK_EN[perk.id]?.name || perk.name}] to Lv.${curLv + 1}!`
+      ),
+      'gold'
+    );
+  };
+
+  // Quick-Equip Best Gear in Inventory
+  const handleQuickEquip = () => {
+    const { nextEquipped, changedCount } = findBestGearForSlots(S);
+    if (changedCount === 0) {
+      addLog(tr(lang, '当前所穿戴已是囊中最强法宝装备。', 'Already wearing your best gear.'), 'info');
+      return;
+    }
+    playSound('loot', isMuted);
+    const bonuses = updateEquipmentBonuses(nextEquipped, S.equipLv);
+    setS(prev => {
+      const nextState = { ...prev, equipped: nextEquipped, ...bonuses };
+      return {
+        ...nextState,
+        hp: Math.min(calcMaxHp(nextState), prev.hp),
+      };
+    });
+    addLog(
+      tr(
+        lang,
+        `✦ 一键换装完成，共更换 ${changedCount} 件装备！`,
+        `✦ Quick-equipped ${changedCount} stronger gear item(s)!`
+      ),
+      'success'
+    );
+  };
+
+  // Artifact Crafting, Enhancing & Enchantments (supports bulk crafting)
+  const craftArtifact = (bp: ArtifactBlueprint, requestedQty = 1) => {
     const ownedBps = S.blueprints || [];
     const curLv = S.artifactLv || 1;
     if (!ownedBps.includes(bp.id)) {
@@ -2160,75 +2871,90 @@ export default function App() {
       addLog(`炼器火候不足！铸造【${bp.name}】需要炼器坊达到 Lv.${bp.minLevel}。`, 'danger');
       return;
     }
-    if (S.stones < bp.stoneCost) {
-      addLog(`灵石匮乏，熔炉启火需要 ${bp.stoneCost} 灵石。`, 'danger');
-      return;
-    }
-    for (const mat of bp.materials) {
-      if (countItem(mat.id) < mat.qty) {
-        const matName = ITEMS.find(x => x.id === mat.id)?.name || mat.id;
-        addLog(`仙材不足！缺少【${matName}】×${mat.qty}。`, 'danger');
-        return;
+    const maxByStones = bp.stoneCost > 0 ? Math.floor(S.stones / bp.stoneCost) : requestedQty;
+    const maxByMats = bp.materials.reduce(
+      (min, m) => Math.min(min, Math.floor(countItem(m.id) / m.qty)),
+      Infinity
+    );
+    const maxCraftable = Math.max(0, Math.min(maxByStones, maxByMats));
+    const qty = Math.min(requestedQty === -1 ? maxCraftable : requestedQty, maxCraftable);
+
+    if (qty <= 0) {
+      if (S.stones < bp.stoneCost) {
+        addLog(`灵石匮乏，熔炉启火需要 ${bp.stoneCost} 灵石。`, 'danger');
+      } else {
+        const lacking = bp.materials.find(m => countItem(m.id) < m.qty);
+        const matName = lacking ? ITEMS.find(x => x.id === lacking.id)?.name || lacking.id : '';
+        addLog(`仙材不足！缺少【${matName}】。`, 'danger');
       }
+      return;
     }
 
     let nextInv = S.inv.map(i => ({ ...i }));
     for (const mat of bp.materials) {
       const idx = nextInv.findIndex(i => i.id === mat.id);
       if (idx !== -1) {
-        nextInv[idx].qty -= mat.qty;
+        nextInv[idx].qty -= mat.qty * qty;
       }
     }
     nextInv = nextInv.filter(i => i.qty > 0);
 
     const existing = nextInv.find(i => i.id === bp.result);
-    if (existing) existing.qty += 1;
-    else nextInv.push({ id: bp.result, qty: 1 });
+    if (existing) existing.qty += qty;
+    else nextInv.push({ id: bp.result, qty });
 
-    const roll = Math.random() - S.luck * 0.005 - (curLv - 1) * 0.03;
-    let bonusLv = 0;
-    let qualityLabel = '凡品精铸';
-    if (roll < 0.08) {
-      bonusLv = 2;
-      qualityLabel = '天品神兵';
-      playSound('breakthrough', isMuted);
-      addLog(`✦✦ 赤霞冲霄！器成引动天地共鸣，锻出【${qualityLabel}】！✦✦`, 'gold');
-    } else if (roll < 0.30) {
-      bonusLv = 1;
-      qualityLabel = '宝器佳作';
-      playSound('loot', isMuted);
-    } else {
-      playSound('loot', isMuted);
+    let bestBonusLv = 0;
+    let bestQuality = '凡品精铸';
+    let celestialCount = 0;
+    for (let i = 0; i < qty; i++) {
+      const roll = Math.random() - S.luck * 0.005 - (curLv - 1) * 0.03;
+      if (roll < 0.08) {
+        celestialCount++;
+        if (2 > bestBonusLv) {
+          bestBonusLv = 2;
+          bestQuality = '天品神兵';
+        }
+      } else if (roll < 0.30 && 1 > bestBonusLv) {
+        bestBonusLv = 1;
+        bestQuality = '宝器佳作';
+      }
     }
+    playSound(celestialCount > 0 ? 'breakthrough' : 'loot', isMuted);
 
     const prevEquipLv = S.equipLv[bp.result] || 0;
-    const nextEquipLv = bonusLv > 0 && bonusLv > prevEquipLv
-      ? { ...S.equipLv, [bp.result]: bonusLv }
+    const nextEquipLv = bestBonusLv > 0 && bestBonusLv > prevEquipLv
+      ? { ...S.equipLv, [bp.result]: bestBonusLv }
       : S.equipLv;
 
-    const expAdded = 18 + bp.minLevel * 12;
+    const expAdded = (18 + bp.minLevel * 12) * qty;
     let nextExp = (S.artifactExp || 0) + expAdded;
     let nextLv = curLv;
-    const req = nextLv * 60;
-    if (nextExp >= req && nextLv < 10) {
-      nextExp -= req;
+    while (nextLv < 10 && nextExp >= nextLv * 60) {
+      nextExp -= nextLv * 60;
       nextLv++;
       addLog(`[器道升华] 地火纯青，晋升炼器宗师 Lv.${nextLv}！`, 'success');
     }
 
     const resultItem = ITEMS.find(x => x.id === bp.result);
     const bonuses = updateEquipmentBonuses(S.equipped, nextEquipLv);
-    addLog(`⚒ 锤落星飞！成功铸造【${resultItem?.name || bp.result}】[${qualityLabel}]${bonusLv > 0 && bonusLv > prevEquipLv ? `，灵阶直达 +${bonusLv}` : ''}。炼器经验 +${expAdded}。`, 'success');
-    addFloat(`✦ 铸成【${resultItem?.name || bp.result}】`, bonusLv >= 2 ? '#fbbf24' : '#f59e0b');
+    addLog(
+      tr(
+        lang,
+        `⚒ 锤落星飞！成功铸造【${resultItem?.name || bp.result}】×${qty}[最高: ${bestQuality}]。炼器经验 +${expAdded}。`,
+        `⚒ Forged ${itemName(lang, bp.result, resultItem?.name || bp.result)} ×${qty}! Forge EXP +${expAdded}.`
+      ),
+      celestialCount > 0 ? 'gold' : 'success'
+    );
+    addFloat(`✦ ×${qty}`, bestBonusLv >= 2 ? '#fbbf24' : '#f59e0b');
 
     setS(prev => ({
       ...prev,
-      stones: prev.stones - bp.stoneCost,
+      stones: prev.stones - bp.stoneCost * qty,
       inv: nextInv,
       equipLv: nextEquipLv,
       artifactExp: nextExp,
       artifactLv: nextLv,
-      totalForged: (prev.totalForged || 0) + 1,
+      totalForged: (prev.totalForged || 0) + qty,
       ...bonuses,
     }));
   };
@@ -2465,22 +3191,85 @@ export default function App() {
     }));
   };
 
+  const toggleLang = () => {
+    const next: Lang = lang === 'zh' ? 'en' : 'zh';
+    setLang(next);
+    try {
+      localStorage.setItem('xiuxian_lang', next);
+    } catch {
+      // ignore
+    }
+  };
+
+  const openBackupModal = () => {
+    playSound('click', isMuted);
+    setBackupMsg(null);
+    setCopiedBackup(false);
+    setImportCode('');
+    try {
+      setExportCode(encodeSaveCode(S));
+    } catch {
+      setExportCode('');
+    }
+    setActiveModal('backup');
+  };
+
+  const copyExportCode = async () => {
+    try {
+      await navigator.clipboard.writeText(exportCode);
+      setCopiedBackup(true);
+      setTimeout(() => setCopiedBackup(false), 1800);
+    } catch {
+      setBackupMsg({
+        text: tr(lang, '复制失败，请手动全选复制上方存档码。', 'Copy failed — please select and copy the code manually.'),
+        ok: false,
+      });
+    }
+  };
+
+  const handleImportSave = () => {
+    try {
+      const parsed = decodeSaveCode(importCode);
+      const merged: GameState = { ...INITIAL_STATE, ...parsed };
+      localStorage.setItem('xiuxian_save', JSON.stringify(merged));
+      setS(merged);
+      setActiveBattle(null);
+      setExportCode(encodeSaveCode(merged));
+      setBackupMsg({
+        text: tr(lang, '✦ 存档导入成功，仙途进度已恢复！', '✦ Save imported! Progress restored.'),
+        ok: true,
+      });
+      addLog(tr(lang, '✦ 通过存档码成功恢复仙印进度。', '✦ Restored save progress from backup code.'), 'gold');
+      playSound('breakthrough', isMuted);
+    } catch {
+      setBackupMsg({
+        text: tr(lang, '存档码无效或已损坏，请检查后重试。', 'Invalid or corrupted save code.'),
+        ok: false,
+      });
+      playSound('fail', isMuted);
+    }
+  };
+
   const manualSave = () => {
     playSound('loot', isMuted);
     try {
       localStorage.setItem('xiuxian_save', JSON.stringify(S));
-      addLog('天道记录宝盒神魂同步成功！仙印存档留存。', 'gold');
+      addLog(tr(lang, '天道记录宝盒神魂同步成功！仙印存档留存。', 'Saved locally to browser storage.'), 'gold');
     } catch {
-      addLog('乾坤空间已满，存档失败。', 'danger');
+      addLog(tr(lang, '乾坤空间已满，存档失败。', 'Storage full — save failed.'), 'danger');
     }
   };
 
   const hardReset = () => {
+    playSound('click', isMuted);
+    setShowSettingsMenu(false);
+    setShowResetConfirm(true);
+  };
+
+  const confirmHardReset = () => {
     playSound('fail', isMuted);
-    if (confirm('仙印尽碎，转世重头再来？一切积累皆化尘埃。')) {
-      localStorage.removeItem('xiuxian_save');
-      window.location.reload();
-    }
+    localStorage.removeItem('xiuxian_save');
+    window.location.reload();
   };
 
   const activeFormTitles = S.activeFormations.map(fid => FORMATIONS.find(x => x.id === fid)?.name).filter(Boolean);
@@ -2493,39 +3282,42 @@ export default function App() {
   }, {});
   const activeSynergyNames = activeSynergies.map(s => s.name);
 
+  const tribWeaponBonus = getTribWeaponBonus();
+  const karmaBonus = getKarmaBonus(S);
   const totalInvQty = S.inv.reduce((sum, i) => sum + i.qty, 0);
   const btChancePct = rNext
-    ? Math.min(96, (rNext.baseChance + S.wit * 0.012 + S.btBoost + (S.season === 3 ? 0.03 : 0)) * 100)
+    ? Math.min(96, (rNext.baseChance + S.wit * 0.012 + S.btBoost + tribWeaponBonus.btBonus + karmaBonus.btBonus + (S.season === 3 ? 0.03 : 0)) * 100)
     : 100;
   const cultProgressPct = rNext ? Math.min(100, (S.cult / rNext.cult) * 100) : 100;
   const canAttemptBreakthrough = Boolean(rNext && S.cult >= rNext.cult);
+  const gardenReady = S.gardenPlot === 2 && (S.gardenTurnsLeft ?? 0) <= 0;
+  const claimedAchList = S.claimedAchievements || [];
+  const claimableAchCount = ACHIEVEMENTS.filter(a => {
+    if (claimedAchList.includes(a.id)) return false;
+    if (S.achieved.includes(a.id)) return true;
+    const id = a.id;
+    if (id === 'first_break' && S.realm >= 1) return true;
+    if (id === 'foundation' && S.realm >= 6) return true;
+    if (id === 'golden' && S.realm >= 10) return true;
+    if (id === 'battle_10' && S.battleWins >= 10) return true;
+    if (id === 'battle_50' && S.battleWins >= 50) return true;
+    if (id === 'rich' && S.stones >= 3000) return true;
+    if (id === 'sect_join' && S.sect !== null) return true;
+    if (id === 'sect_rank' && S.sectRank >= 2) return true;
+    if (id === 'alchemy_10' && S.totalAlchemy >= 10) return true;
+    if (id === 'alchemy_50' && S.totalAlchemy >= 50) return true;
+    if (id === 'artifact_5' && (S.totalForged || 0) >= 5) return true;
+    if (id === 'artifact_20' && (S.totalForged || 0) >= 20) return true;
+    if (id === 'zone_master' && S.zonesCleared >= 4) return true;
+    if (id === 'explorer' && S.zonesCleared >= 1) return true;
+    if (id === 'dao_init' && S.daoComprehend >= 3) return true;
+    if (id === 'seclude_10' && S.totalSeclude >= 10) return true;
+    if (id === 'legendary' && S.realm >= 16) return true;
+    if (id === 'immortal' && S.realm >= 21) return true;
+    return false;
+  }).length;
 
-  const categorizeItem = (item: Item): 'pill' | 'equip' | 'mat' | 'manual' | 'recipe' | 'blueprint' => {
-    if (['atk', 'def', 'hp', 'eff'].includes(item.effect)) return 'equip';
-    if (item.effect === 'recipe') return 'recipe';
-    if (item.effect === 'blueprint') return 'blueprint';
-    if (item.effect === 'hm' || item.id.includes('manual')) return 'manual';
-    if (['mat', 'enchant', 'petFood'].includes(item.effect)) return 'mat';
-    return 'pill';
-  };
-
-  const getItemDisplayMeta = (item: Item) => {
-    if (item.effect === 'cult') return { color: 'text-[#b79eff]', label: '修灵' };
-    if (['heal', 'fullHeal'].includes(item.effect)) return { color: 'text-emerald-400', label: '生息' };
-    if (['spHeal', 'spBoost', 'energy'].includes(item.effect)) return { color: 'text-cyan-400', label: '灵元' };
-    if (item.effect === 'atk') return { color: 'text-rose-400', label: '法器' };
-    if (item.effect === 'def') return { color: 'text-teal-400', label: '护甲' };
-    if (item.effect === 'eff') return { color: 'text-amber-300', label: '辅道' };
-    if (['btBoost', 'trib'].includes(item.effect)) return { color: 'text-amber-400', label: '辟劫' };
-    if (['dao', 'luck'].includes(item.effect)) return { color: 'text-pink-300', label: '道韵' };
-    if (item.effect === 'petFood') return { color: 'text-pink-400', label: '灵宠' };
-    if (item.id.startsWith('ore_')) return { color: 'text-orange-300', label: '灵矿' };
-    if (['mat', 'enchant'].includes(item.effect)) return { color: 'text-orange-400', label: '仙材' };
-    if (item.effect === 'recipe') return { color: 'text-sky-300', label: '丹方' };
-    if (item.effect === 'blueprint') return { color: 'text-amber-300', label: '图谱' };
-    if (item.effect === 'hm' || item.id.includes('manual')) return { color: 'text-violet-300', label: '心诀' };
-    return { color: 'text-zinc-200', label: '杂物' };
-  };
+  const getItemDisplayMeta = (item: Item) => getItemDisplayMetaBase(item, lang);
 
   return (
     <div className="relative h-[100dvh] w-full select-none overflow-hidden font-serif bg-[#05050a] text-zinc-100 flex flex-col">
@@ -2552,19 +3344,19 @@ export default function App() {
       </AnimatePresence>
 
       {/* TOP BAR (Single-Row 3-Zone Header) */}
-      <header className="h-12 lg:h-14 shrink-0 border-b border-white/[0.06] bg-[#080810]/90 backdrop-blur-md px-4 lg:px-7 flex items-center justify-between gap-3">
+      <header className="h-12 lg:h-14 shrink-0 border-b border-white/[0.06] bg-[#080810]/90 backdrop-blur-md px-3 lg:px-7 flex items-center justify-between gap-2 lg:gap-3">
         {/* Zone 1: Title & Era */}
-        <div className="flex items-center gap-2.5 lg:gap-3.5 min-w-0">
-          <span className="text-lg lg:text-xl font-bold tracking-[0.22em] lg:tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-r from-[#b89eff] via-[#e6b3d8] to-[#f5d060] whitespace-nowrap shrink-0">
-            仙逆
+        <div className="flex items-center gap-2 lg:gap-3.5 min-w-0">
+          <span className="text-base lg:text-xl font-bold tracking-[0.18em] lg:tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-r from-[#b89eff] via-[#e6b3d8] to-[#f5d060] whitespace-nowrap shrink-0">
+            {tr(lang, '修仙', 'Cultivation')}
           </span>
           <span className="text-zinc-700 hidden sm:inline" aria-hidden="true">·</span>
           <span className="text-xs text-zinc-400 font-sans tabular-nums whitespace-nowrap hidden sm:inline">
-            开天 {S.year} 年 · {['春', '夏', '秋', '冬'][S.season]}
+            {tr(lang, `开天 ${S.year} 年 · ${['春', '夏', '秋', '冬'][S.season]}`, `Year ${S.year} · ${SEASON_EN[S.season] || 'Spring'}`)}
           </span>
           <span className="text-zinc-700" aria-hidden="true">·</span>
           <span className="text-xs font-medium text-[#b89eff] font-sans whitespace-nowrap truncate">
-            {rCurrent.name}
+            {realmLabel(lang, S.realm, rCurrent.name)}
           </span>
         </div>
 
@@ -2575,14 +3367,14 @@ export default function App() {
             className="h-9 px-3.5 rounded-lg border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06] hover:border-indigo-400/40 text-[13px] text-indigo-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 tabular-nums"
           >
             <ShoppingBag size={15} className="text-indigo-300" />
-            <span>乾坤袋</span>
+            <span>{tr(lang, '乾坤袋', 'Bag')}</span>
             <span className="text-xs text-zinc-400">({totalInvQty})</span>
           </button>
           <button
             onClick={() => { playSound('click', isMuted); setActiveModal('shop'); }}
             className="h-9 px-3.5 rounded-lg border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06] hover:border-amber-400/40 text-[13px] text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
-            万宝坊市
+            {tr(lang, '万宝坊市', 'Market')}
           </button>
           <button
             onClick={() => { playSound('click', isMuted); setActiveModal('formations'); }}
@@ -2591,42 +3383,107 @@ export default function App() {
                 ? 'border-amber-400/50 bg-amber-500/10 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.18)] hover:border-amber-300'
                 : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06] hover:border-purple-400/40 text-zinc-300'
             }`}
-            title={activeSynergyNames.length > 0 ? `已激活连携: ${activeSynergyNames.join('、')}` : '打开守护阵盘'}
+            title={activeSynergyNames.length > 0 ? `已激活连携: ${activeSynergyNames.join('、')}` : tr(lang, '打开守护阵盘', 'Open Formations')}
           >
-            <span>守护阵盘</span>
+            <span>{tr(lang, '守护阵盘', 'Arrays')}</span>
             <span className="text-xs text-zinc-400">
               {S.activeFormations.length}/{FORMATIONS.length}
-              {activeSynergies.length > 0 ? ` · 连携${activeSynergies.length}` : ''}
+              {activeSynergies.length > 0 ? ` · ${tr(lang, '连携', 'Syn')}${activeSynergies.length}` : ''}
             </span>
           </button>
         </div>
 
         {/* Zone 3: System Actions & Mobile Stone Readout */}
-        <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
-          <span className="lg:hidden text-xs font-sans font-semibold text-amber-300 tabular-nums mr-1">
-            {S.stones} 石
+        <div className="flex items-center gap-1.5 shrink-0 font-sans">
+          <span className="lg:hidden text-xs font-semibold text-amber-300 tabular-nums mr-0.5">
+            {S.stones}{tr(lang, ' 石', '')}
           </span>
           <button
-            onClick={() => setIsMuted(prev => !prev)}
-            className="h-8 w-8 lg:h-9 lg:w-9 rounded-lg border border-white/[0.08] hover:border-white/20 hover:bg-white/[0.05] flex items-center justify-center text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer"
-            title={isMuted ? '开启音效' : '静音'}
+            onClick={() => { playSound('click', isMuted); setShowReincModal(true); }}
+            className={`h-8 px-2.5 lg:h-9 lg:px-3 rounded-lg border flex items-center gap-1 transition-colors cursor-pointer text-xs font-medium whitespace-nowrap ${
+              S.realm >= 18
+                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                : 'border-white/[0.1] hover:border-amber-400/40 hover:bg-amber-500/10 text-zinc-200 hover:text-amber-200'
+            }`}
+            title={tr(lang, '轮回转世与因果天赋', 'Reincarnation & Karma Perks')}
           >
-            {isMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            <RefreshCw size={13} />
+            <span className="hidden sm:inline">{tr(lang, '轮回', 'Karma')}</span>
+            {(S.karma || 0) > 0 && (
+              <span className="text-xs tabular-nums text-amber-300">{S.karma}</span>
+            )}
           </button>
           <button
-            onClick={manualSave}
-            className="h-8 w-8 lg:h-9 lg:w-9 rounded-lg border border-white/[0.08] hover:border-blue-400/40 hover:bg-blue-500/10 flex items-center justify-center text-zinc-400 hover:text-blue-300 transition-colors cursor-pointer"
-            title="立即存档"
+            onClick={toggleLang}
+            className="h-8 px-2.5 lg:h-9 lg:px-2.5 rounded-lg border border-white/[0.1] hover:border-purple-400/40 hover:bg-purple-500/10 flex items-center gap-1 text-zinc-200 hover:text-purple-200 transition-colors cursor-pointer text-xs font-medium whitespace-nowrap"
+            title={tr(lang, 'Switch to English', '切换为中文')}
           >
-            <Save size={15} />
+            <Globe size={13} />
+            <span>{lang === 'zh' ? 'EN' : '中'}</span>
           </button>
-          <button
-            onClick={hardReset}
-            className="h-8 w-8 lg:h-9 lg:w-9 rounded-lg border border-white/[0.08] hover:border-rose-400/40 hover:bg-rose-500/10 flex items-center justify-center text-zinc-400 hover:text-rose-300 transition-colors cursor-pointer"
-            title="转世重修"
-          >
-            <Trash2 size={15} />
-          </button>
+
+          {/* Settings Menu (consolidates Audio / Backup / Save / Reset) */}
+          <div className="relative" ref={settingsRef}>
+            <button
+              type="button"
+              onClick={() => { playSound('click', isMuted); setShowSettingsMenu(prev => !prev); }}
+              className={`h-8 w-8 lg:h-9 lg:w-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+                showSettingsMenu
+                  ? 'border-purple-400/50 bg-purple-500/15 text-zinc-100'
+                  : 'border-white/[0.1] hover:border-white/25 hover:bg-white/[0.06] text-zinc-300 hover:text-zinc-100'
+              }`}
+              aria-label={tr(lang, '设置与存档', 'Settings & Save')}
+              title={tr(lang, '设置与存档', 'Settings & Save')}
+            >
+              <Settings size={15} />
+            </button>
+
+            <AnimatePresence>
+              {showSettingsMenu && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 4, scale: 0.96 }}
+                  transition={{ duration: 0.14 }}
+                  className="absolute right-0 mt-2 w-48 rounded-xl border border-white/12 bg-[#0d0d18] shadow-[0_18px_50px_rgba(0,0,0,0.85)] py-1.5 z-40"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setIsMuted(prev => !prev)}
+                    className="w-full px-3.5 py-2.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    {isMuted ? <VolumeX size={14} className="text-zinc-400" /> : <Volume2 size={14} className="text-purple-300" />}
+                    <span>{isMuted ? tr(lang, '开启音效', 'Unmute Audio') : tr(lang, '关闭音效', 'Mute Audio')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowSettingsMenu(false); openBackupModal(); }}
+                    className="w-full px-3.5 py-2.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <ArrowLeftRight size={14} className="text-amber-300" />
+                    <span>{tr(lang, '导入 / 导出存档', 'Export / Import Save')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setShowSettingsMenu(false); manualSave(); }}
+                    className="w-full px-3.5 py-2.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Save size={14} className="text-sky-300" />
+                    <span>{tr(lang, '立即保存进度', 'Save Progress')}</span>
+                  </button>
+                  <div className="my-1 border-t border-white/[0.08]" />
+                  <button
+                    type="button"
+                    onClick={hardReset}
+                    className="w-full px-3.5 py-2.5 text-left text-xs text-rose-400 hover:bg-rose-500/10 flex items-center gap-2.5 cursor-pointer transition-colors"
+                  >
+                    <Trash2 size={14} />
+                    <span>{tr(lang, '重置存档', 'Reset Save')}</span>
+                  </button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
       </header>
 
@@ -2644,14 +3501,16 @@ export default function App() {
                 <User size={19} className="text-[#b89eff]" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-[#c4b0ff] tracking-wider truncate">{rCurrent.name}</div>
+                <div className="text-sm font-bold text-[#c4b0ff] tracking-wider truncate">{realmLabel(lang, S.realm, rCurrent.name)}</div>
                 <div className="text-xs text-zinc-500 font-sans truncate mt-0.5">
-                  {S.sect ? `${SECTS.find(x => x.id === S.sect)?.name || '仙门'} · ${['弟子', '执事', '长老', '宗主'][S.sectRank]}` : '散修道友'}
+                  {S.sect
+                    ? `${lang === 'en' ? (SECT_EN[S.sect]?.name || currentSect?.name || 'Sect') : (currentSect?.name || '仙门')} · ${lang === 'en' ? (SECT_RANK_EN[S.sectRank] || 'Disciple') : ['弟子', '执事', '长老', '宗主'][S.sectRank]}`
+                    : tr(lang, '散修道友', 'Rogue Cultivator')}
                 </div>
               </div>
             </div>
             <div className="text-right shrink-0 font-sans">
-              <div className="text-[11px] text-zinc-500">灵石</div>
+              <div className="text-[11px] text-zinc-500">{tr(lang, '灵石', 'Stones')}</div>
               <div className="text-sm font-bold text-amber-300 tabular-nums">{S.stones}</div>
             </div>
           </div>
@@ -2660,7 +3519,7 @@ export default function App() {
           <div className="grid grid-cols-2 lg:grid-cols-1 gap-x-4 gap-y-2.5 lg:gap-0 lg:space-y-3 font-sans">
             <div>
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-zinc-400">气血</span>
+                <span className="text-zinc-400">{tr(lang, '气血', 'HP')}</span>
                 <span className="text-rose-300 font-medium tabular-nums">{S.hp} / {calcMaxHp()}</span>
               </div>
               <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
@@ -2673,7 +3532,7 @@ export default function App() {
 
             <div>
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-zinc-400">灵力</span>
+                <span className="text-zinc-400">{tr(lang, '灵力', 'SP')}</span>
                 <span className="text-cyan-300 font-medium tabular-nums">{S.sp} / {calcMaxSp()}</span>
               </div>
               <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
@@ -2686,10 +3545,10 @@ export default function App() {
 
             <div>
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-zinc-400">神识体力</span>
+                <span className="text-zinc-300">{tr(lang, '神识体力', 'Energy')}</span>
                 <span className="text-amber-300 font-medium tabular-nums">{S.exploreEnergy} / {S.maxExploreEnergy}</span>
               </div>
-              <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
+              <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
                 <div
                   className="h-full bg-amber-400 rounded-full transition-all duration-300"
                   style={{ width: `${Math.min(100, (S.exploreEnergy / S.maxExploreEnergy) * 100)}%` }}
@@ -2699,12 +3558,12 @@ export default function App() {
 
             <div>
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-zinc-400">境界修为</span>
+                <span className="text-zinc-300">{tr(lang, '境界修为', 'Cultivation')}</span>
                 <span className="text-[#c4b0ff] font-medium tabular-nums">
-                  {rNext ? `${S.cult} / ${rNext.cult}` : '圆满极境'}
+                  {rNext ? `${S.cult} / ${rNext.cult}` : tr(lang, '圆满极境', 'Max Realm')}
                 </span>
               </div>
-              <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
+              <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
                 <div
                   className="h-full bg-gradient-to-r from-[#9d7dff] to-[#e8a8d8] rounded-full transition-all duration-300"
                   style={{ width: `${cultProgressPct}%` }}
@@ -2714,23 +3573,23 @@ export default function App() {
           </div>
 
           {/* 2-Column Core Attribute Grid */}
-          <div className="pt-3.5 border-t border-white/[0.05] grid grid-cols-2 gap-x-4 gap-y-2.5 font-sans text-xs">
+          <div className="pt-3.5 border-t border-white/[0.06] grid grid-cols-2 gap-x-4 gap-y-2.5 font-sans text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-zinc-500">根骨</span>
-              <span className="text-zinc-200 font-medium tabular-nums">{S.bone}</span>
+              <span className="text-zinc-400">{tr(lang, '根骨', 'Bone')}</span>
+              <span className="text-zinc-100 font-medium tabular-nums">{S.bone}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-zinc-500">悟性</span>
-              <span className="text-zinc-200 font-medium tabular-nums">{S.wit}</span>
+              <span className="text-zinc-400">{tr(lang, '悟性', 'Wit')}</span>
+              <span className="text-zinc-100 font-medium tabular-nums">{S.wit}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-zinc-500">气运</span>
+              <span className="text-zinc-400">{tr(lang, '气运', 'Luck')}</span>
               <div className="flex items-center gap-1">
                 <span className="text-amber-300 font-medium tabular-nums">{calcLuck()}</span>
                 {(synergyBonusTotals.luck || 0) > 0 && (
                   <span
-                    className="text-[10px] text-amber-300 bg-amber-500/15 border border-amber-400/40 px-1 rounded leading-tight tabular-nums"
-                    title={`阵法连携气运加成: +${synergyBonusTotals.luck}`}
+                    className="text-[11px] text-amber-300 bg-amber-500/15 border border-amber-400/40 px-1 rounded leading-tight tabular-nums"
+                    title={tr(lang, `阵法连携气运加成: +${synergyBonusTotals.luck}`, `Array Synergy Luck Bonus: +${synergyBonusTotals.luck}`)}
                   >
                     ☯+{synergyBonusTotals.luck}
                   </span>
@@ -2738,13 +3597,13 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-zinc-500">效率</span>
+              <span className="text-zinc-400">{tr(lang, '效率', 'Speed')}</span>
               <div className="flex items-center gap-1">
                 <span className="text-purple-300 font-medium tabular-nums">+{(calcEff() * 100).toFixed(0)}%</span>
                 {(synergyBonusTotals.cultEff || 0) > 0 && (
                   <span
-                    className="text-[10px] text-amber-300 bg-amber-500/15 border border-amber-400/40 px-1 rounded leading-tight tabular-nums"
-                    title={`阵法连携修炼效率加成: +${((synergyBonusTotals.cultEff || 0) * 100).toFixed(0)}%`}
+                    className="text-[11px] text-amber-300 bg-amber-500/15 border border-amber-400/40 px-1 rounded leading-tight tabular-nums"
+                    title={tr(lang, `阵法连携修炼效率加成: +${((synergyBonusTotals.cultEff || 0) * 100).toFixed(0)}%`, `Array Synergy Speed Bonus: +${((synergyBonusTotals.cultEff || 0) * 100).toFixed(0)}%`)}
                   >
                     ☯+{((synergyBonusTotals.cultEff || 0) * 100).toFixed(0)}%
                   </span>
@@ -2752,14 +3611,14 @@ export default function App() {
               </div>
             </div>
 
-            <div className="col-span-1 lg:col-span-2 flex items-center justify-between pt-2 border-t border-white/[0.04]">
-              <span className="text-zinc-500">太初攻击</span>
+            <div className="col-span-1 lg:col-span-2 flex items-center justify-between pt-2 border-t border-white/[0.05]">
+              <span className="text-zinc-400">{tr(lang, '太初攻击', 'Attack')}</span>
               <div className="flex items-center gap-1.5">
                 <span className="text-sm text-rose-400 font-semibold tabular-nums">{calcAtk()}</span>
                 {((synergyBonusTotals.atkPct || 0) + (synergyBonusTotals.all || 0)) > 0 && (
                   <span
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-400/40 rounded text-[10px] leading-none tabular-nums"
-                    title={`阵法连携攻击加成: +${(((synergyBonusTotals.atkPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-400/40 rounded text-[11px] leading-none tabular-nums"
+                    title={tr(lang, `阵法连携攻击加成: +${(((synergyBonusTotals.atkPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`, `Array Synergy ATK Bonus: +${(((synergyBonusTotals.atkPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`)}
                   >
                     <span>☯</span>
                     <span>+{(((synergyBonusTotals.atkPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%</span>
@@ -2769,12 +3628,12 @@ export default function App() {
                   <motion.span
                     initial={{ opacity: 0, scale: 0.85 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-rose-500/10 text-rose-300 border border-rose-500/25 rounded text-[10px] leading-none tabular-nums"
-                    title={`战宠【${activePetType.name}】加攻: +${((getPetBonus().atkPct || getPetBonus().all || getPetBonus().fireDmgPet || 0) * 100).toFixed(0)}%`}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-rose-500/10 text-rose-300 border border-rose-500/25 rounded text-[11px] leading-none tabular-nums"
+                    title={tr(lang, `战宠【${activePetType.name}】加攻: +${((getPetBonus().atkPct || getPetBonus().all || getPetBonus().fireDmgPet || 0) * 100).toFixed(0)}%`, `Pet [${PET_EN[activePetType.id]?.name || activePetType.name}] ATK Bonus: +${((getPetBonus().atkPct || getPetBonus().all || getPetBonus().fireDmgPet || 0) * 100).toFixed(0)}%`)}
                   >
                     <span>{activePetType.icon}</span>
                     <span>
-                      {activePetType.bonus === 'all' ? '全' : activePetType.bonus === 'fireDmgPet' ? '火' : '攻'}+
+                      {activePetType.bonus === 'all' ? tr(lang, '全', 'ALL') : activePetType.bonus === 'fireDmgPet' ? tr(lang, '火', 'FIR') : tr(lang, '攻', 'ATK')}+
                       {((getPetBonus().atkPct || getPetBonus().all || getPetBonus().fireDmgPet || 0) * 100).toFixed(0)}%
                     </span>
                   </motion.span>
@@ -2782,14 +3641,14 @@ export default function App() {
               </div>
             </div>
 
-            <div className="col-span-1 lg:col-span-2 flex items-center justify-between pt-2 lg:pt-0 border-t lg:border-t-0 border-white/[0.04]">
-              <span className="text-zinc-500">九玄防御</span>
+            <div className="col-span-1 lg:col-span-2 flex items-center justify-between pt-2 lg:pt-0 border-t lg:border-t-0 border-white/[0.05]">
+              <span className="text-zinc-400">{tr(lang, '九玄防御', 'Defense')}</span>
               <div className="flex items-center gap-1.5">
                 <span className="text-sm text-emerald-400 font-semibold tabular-nums">{calcDef()}</span>
                 {((synergyBonusTotals.defPct || 0) + (synergyBonusTotals.all || 0)) > 0 && (
                   <span
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-400/40 rounded text-[10px] leading-none tabular-nums"
-                    title={`阵法连携防御加成: +${(((synergyBonusTotals.defPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-400/40 rounded text-[11px] leading-none tabular-nums"
+                    title={tr(lang, `阵法连携防御加成: +${(((synergyBonusTotals.defPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`, `Array Synergy DEF Bonus: +${(((synergyBonusTotals.defPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`)}
                   >
                     <span>☯</span>
                     <span>+{(((synergyBonusTotals.defPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%</span>
@@ -2799,12 +3658,12 @@ export default function App() {
                   <motion.span
                     initial={{ opacity: 0, scale: 0.85 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 rounded text-[10px] leading-none tabular-nums"
-                    title={`战宠【${activePetType.name}】加防/辅: +${((getPetBonus().defPct || getPetBonus().all || getPetBonus().dodge || getPetBonus().spRegen || 0) * 100).toFixed(0)}%`}
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 rounded text-[11px] leading-none tabular-nums"
+                    title={tr(lang, `战宠【${activePetType.name}】加防/辅: +${((getPetBonus().defPct || getPetBonus().all || getPetBonus().dodge || getPetBonus().spRegen || 0) * 100).toFixed(0)}%`, `Pet [${PET_EN[activePetType.id]?.name || activePetType.name}] Support Bonus: +${((getPetBonus().defPct || getPetBonus().all || getPetBonus().dodge || getPetBonus().spRegen || 0) * 100).toFixed(0)}%`)}
                   >
                     <span>{activePetType.icon}</span>
                     <span>
-                      {activePetType.bonus === 'all' ? '全' : activePetType.bonus === 'dodge' ? '闪' : activePetType.bonus === 'spRegen' ? '恢' : '防'}+
+                      {activePetType.bonus === 'all' ? tr(lang, '全', 'ALL') : activePetType.bonus === 'dodge' ? tr(lang, '闪', 'EVD') : activePetType.bonus === 'spRegen' ? tr(lang, '恢', 'REG') : tr(lang, '防', 'DEF')}+
                       {((getPetBonus().defPct || getPetBonus().all || getPetBonus().dodge || getPetBonus().spRegen || 0) * 100).toFixed(0)}%
                     </span>
                   </motion.span>
@@ -2815,13 +3674,13 @@ export default function App() {
 
           {/* Slotted Equipment & Active Companions/Formations */}
           <div className="pt-2.5 lg:pt-3.5 border-t border-white/[0.05] space-y-2 font-sans text-xs">
-            <div className="text-[11px] text-zinc-500 tracking-wider">装备与随行</div>
+            <div className="text-[11px] text-zinc-500 tracking-wider">{tr(lang, '装备与随行', 'Gear & Allies')}</div>
             <div className="grid grid-cols-2 lg:grid-cols-1 gap-x-4 gap-y-1.5 lg:gap-0 lg:space-y-2">
               {([
-                { slot: 'weapon' as const, label: '武器', fallback: '未装备' },
-                { slot: 'armor' as const, label: '防具', fallback: '未装备' },
-                { slot: 'ring' as const, label: '指环', fallback: '未装备' },
-                { slot: 'accessory' as const, label: '法宝', fallback: '未装备' },
+                { slot: 'weapon' as const, label: tr(lang, '武器', 'Weapon'), fallback: tr(lang, '未装备', 'Empty') },
+                { slot: 'armor' as const, label: tr(lang, '防具', 'Armor'), fallback: tr(lang, '未装备', 'Empty') },
+                { slot: 'ring' as const, label: tr(lang, '指环', 'Ring'), fallback: tr(lang, '未装备', 'Empty') },
+                { slot: 'accessory' as const, label: tr(lang, '法宝', 'Relic'), fallback: tr(lang, '未装备', 'Empty') },
               ]).map(({ slot, label, fallback }) => {
                 const eqId = S.equipped?.[slot];
                 const eqItem = eqId ? ITEMS.find(x => x.id === eqId) : null;
@@ -2831,18 +3690,18 @@ export default function App() {
                   <div key={slot} className="flex items-center justify-between gap-2 group">
                     <span className="text-zinc-500 shrink-0">{label}</span>
                     <div className="flex items-center gap-1 min-w-0">
-                      <span className={`truncate ${eqItem ? 'text-zinc-200' : 'text-zinc-600'}`} title={ench ? `铭纹：${ench.type}+${ench.bonus}` : undefined}>
-                        {eqItem ? `${eqItem.name}${eqLv > 0 ? ` +${eqLv}` : ''}` : fallback}
+                      <span className={`truncate ${eqItem ? 'text-zinc-200' : 'text-zinc-600'}`} title={ench ? `${tr(lang, '铭纹', 'Ench')}: ${ench.type}+${ench.bonus}` : undefined}>
+                        {eqItem ? `${itemName(lang, eqItem.id, eqItem.name)}${eqLv > 0 ? ` +${eqLv}` : ''}` : fallback}
                       </span>
                       {ench && (
-                        <span className="text-[10px] text-purple-300/90 shrink-0">纹</span>
+                        <span className="text-[10px] text-purple-300/90 shrink-0">{tr(lang, '纹', 'E')}</span>
                       )}
                       {eqItem && (
                         <button
                           onClick={() => unequipItem(slot)}
                           className="text-[11px] text-rose-400 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity hover:text-rose-300 cursor-pointer shrink-0"
                         >
-                          卸下
+                          {tr(lang, '卸下', 'Off')}
                         </button>
                       )}
                     </div>
@@ -2853,31 +3712,35 @@ export default function App() {
 
             <div className="pt-2 mt-2 border-t border-white/[0.04] grid grid-cols-2 lg:grid-cols-1 gap-x-4 gap-y-1.5 lg:gap-0 lg:space-y-1.5 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500 shrink-0">洞府</span>
+                <span className="text-zinc-500 shrink-0">{tr(lang, '洞府', 'Cave')}</span>
                 <span className="text-amber-300 truncate tabular-nums">
-                  {caveCurrent.name}
-                  {S.seclusion?.active ? ` · 闭关 ${formatCountdown(S.seclusion.endTime - nowMs)}` : ''}
+                  {lang === 'en' ? (CAVE_EN[S.caveLv] || caveCurrent.name) : caveCurrent.name}
+                  {S.seclusion?.active ? ` · ${tr(lang, '闭关', 'Secl')} ${formatCountdown(S.seclusion.endTime - nowMs)}` : ''}
                 </span>
               </div>
               {S.activeCompanion && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 shrink-0">随行</span>
+                  <span className="text-zinc-500 shrink-0">{tr(lang, '随行', 'Ally')}</span>
                   <span className="text-amber-200 truncate">
-                    {(S.relations || DEFAULT_RELATIONS).find(r => r.id === S.activeCompanion)?.name}
+                    {lang === 'en'
+                      ? (RELATION_EN[S.activeCompanion]?.name || (S.relations || DEFAULT_RELATIONS).find(r => r.id === S.activeCompanion)?.name)
+                      : (S.relations || DEFAULT_RELATIONS).find(r => r.id === S.activeCompanion)?.name}
                   </span>
                 </div>
               )}
               {activePetType && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 shrink-0">战宠</span>
-                  <span className="text-purple-300 truncate">{activePetType.icon} {activePetType.name}</span>
+                  <span className="text-zinc-500 shrink-0">{tr(lang, '战宠', 'Pet')}</span>
+                  <span className="text-purple-300 truncate">
+                    {activePetType.icon} {lang === 'en' ? (PET_EN[activePetType.id]?.name || activePetType.name) : activePetType.name}
+                  </span>
                 </div>
               )}
               {activeFormTitles.length > 0 && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 shrink-0">阵盘</span>
+                  <span className="text-zinc-500 shrink-0">{tr(lang, '阵盘', 'Arrays')}</span>
                   <span className={`truncate ${activeSynergies.length > 0 ? 'text-amber-300' : 'text-zinc-400'}`}>
-                    {activeFormTitles.length}座{activeSynergies.length > 0 ? ` · ${activeSynergies.length}连携` : ''}
+                    {activeFormTitles.length}{tr(lang, '座', ' on')}{activeSynergies.length > 0 ? ` · ${activeSynergies.length}${tr(lang, '连携', ' syn')}` : ''}
                   </span>
                 </div>
               )}
@@ -2889,28 +3752,34 @@ export default function App() {
         <main className={`${
           mobilePane === 'play' ? 'flex' : 'hidden'
         } lg:flex flex-1 flex-col min-w-0 min-h-0 bg-[#05050a]`}>
-          {/* Primary Tab Strip (8 equal cols on mobile so no horizontal scroll, flex on desktop) */}
-          <nav className="h-11 lg:h-12 shrink-0 border-b border-white/[0.06] bg-[#07070f] px-1 sm:px-4 lg:px-7 grid grid-cols-8 lg:flex items-center lg:gap-1.5">
+          {/* Primary Tab Strip (horizontally scrollable on narrow mobile, clean flex row on desktop) */}
+          <nav className="h-11 lg:h-12 shrink-0 border-b border-white/[0.06] bg-[#07070f] px-2 sm:px-4 lg:px-7 flex items-center gap-0.5 lg:gap-1.5 overflow-x-auto">
             {([
-              { key: 'cultivate', label: '修炼' },
-              { key: 'sect', label: '宗门' },
-              { key: 'alchemy', label: '炼丹' },
-              { key: 'artifacts', label: '炼器' },
-              { key: 'adventure', label: '秘境' },
-              { key: 'dao', label: '悟道' },
-              { key: 'companions', label: '仙友' },
-              { key: 'achievements', label: '功德' },
+              { key: 'cultivate', label: tr(lang, '修炼', 'Cult'), alert: canAttemptBreakthrough },
+              { key: 'sect', label: tr(lang, '宗门', 'Sect'), alert: false },
+              { key: 'alchemy', label: tr(lang, '炼丹', 'Alch'), alert: false },
+              { key: 'artifacts', label: tr(lang, '炼器', 'Forge'), alert: false },
+              { key: 'adventure', label: tr(lang, '秘境', 'Realm'), alert: false },
+              { key: 'dao', label: tr(lang, '悟道', 'Dao'), alert: false },
+              { key: 'companions', label: tr(lang, '仙友', 'Ally'), alert: false },
+              { key: 'achievements', label: tr(lang, '功德', 'Feat'), alert: claimableAchCount > 0 },
             ] as const).map(tab => {
               const isActive = activeTab === tab.key;
               return (
                 <button
                   key={tab.key}
                   onClick={() => { playSound('click', isMuted); setActiveTab(tab.key); }}
-                  className={`relative h-11 lg:h-12 px-0.5 lg:px-3.5 text-[11px] sm:text-[13px] lg:text-sm font-medium tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center lg:justify-start ${
-                    isActive ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
+                  className={`relative h-11 lg:h-12 px-3 lg:px-3.5 text-xs sm:text-[13px] lg:text-sm font-medium tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1 ${
+                    isActive ? 'text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
-                  {tab.label}
+                  <span>{tab.label}</span>
+                  {tab.alert && (
+                    <span
+                      className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                      title={tab.key === 'cultivate' ? tr(lang, '可突破境界', 'Breakthrough Ready') : tr(lang, '有可领取功德', 'Rewards Ready')}
+                    />
+                  )}
                   {isActive && (
                     <motion.div
                       layoutId="primaryNavUnderline"
@@ -2923,18 +3792,18 @@ export default function App() {
             })}
           </nav>
 
-          {/* Tab Body (zero page scroll on mobile; desktop supports overflow-y-auto) */}
-          <div className="flex-1 p-3.5 sm:p-5 lg:p-7 overflow-hidden lg:overflow-y-auto min-h-0 flex flex-col">
+          {/* Tab Body (scrollable on all viewports so small screens never clip content) */}
+          <div className="flex-1 p-3.5 sm:p-5 lg:p-7 overflow-y-auto min-h-0 flex flex-col">
 
             {/* 1. CULTIVATE VIEW */}
             {activeTab === 'cultivate' && (
               <div className="max-w-5xl w-full mx-auto space-y-3.5 lg:space-y-6">
-                {/* Mobile Sub-Screen Selector (replaces vertical scrolling on < lg) */}
+                {/* Mobile Sub-Screen Selector */}
                 <div className="lg:hidden grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.06] font-sans">
                   {([
-                    { key: 'meditate', label: '打坐破境' },
-                    { key: 'affairs', label: '洞府事务' },
-                    { key: 'heartMethods', label: `已修心法 (${S.heartMethods.length})` },
+                    { key: 'meditate', label: tr(lang, '打坐破境', 'Meditate') },
+                    { key: 'affairs', label: tr(lang, '洞府事务', 'Cave') },
+                    { key: 'heartMethods', label: tr(lang, `心法 (${S.heartMethods.length})`, `Arts (${S.heartMethods.length})`) },
                   ] as const).map(sub => (
                     <button
                       key={sub.key}
@@ -2943,7 +3812,7 @@ export default function App() {
                       className={`h-9 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate ${
                         cultivateMobileSub === sub.key
                           ? 'bg-[#a88aff]/20 text-[#e4dcff]'
-                          : 'text-zinc-400 hover:text-zinc-200'
+                          : 'text-zinc-300 hover:text-zinc-100'
                       }`}
                     >
                       {sub.label}
@@ -2971,7 +3840,7 @@ export default function App() {
                           autoMeditateRunning ? 'scale-105' : ''
                         }`}
                       />
-                      <span className="text-sm font-bold tracking-[0.22em] text-[#d6c8ff]">打坐纳灵</span>
+                      <span className="text-sm font-bold tracking-[0.22em] text-[#d6c8ff]">{tr(lang, '打坐纳灵', 'Meditate')}</span>
                     </button>
 
                     {/* Auto Meditation Toggle below meditation icon */}
@@ -2983,7 +3852,7 @@ export default function App() {
                           className="w-full h-9 px-3 rounded-xl border border-white/[0.08] bg-white/[0.02] text-zinc-500 hover:text-zinc-300 hover:border-white/[0.14] text-xs font-sans font-medium flex items-center justify-center gap-1.5 overflow-hidden cursor-pointer transition-colors"
                         >
                           <Lock size={13} className="text-zinc-500 shrink-0" />
-                          <span className="truncate">自动打坐 · 筑基解锁</span>
+                          <span className="truncate">{tr(lang, '自动打坐 · 筑基解锁', 'Auto · Foundation')}</span>
                         </button>
                       ) : (
                         <button
@@ -3007,30 +3876,30 @@ export default function App() {
                           )}
                           <span className="truncate">
                             {autoMeditateRunning
-                              ? '自动打坐 · 1秒/次'
+                              ? tr(lang, '自动打坐 · 1秒/次', 'Auto · 1s/tick')
                               : autoMeditateEnabled && autoMeditatePauseReason
-                              ? '自动打坐 · 已暂停'
-                              : '自动打坐 · 已关闭'}
+                              ? tr(lang, '自动打坐 · 已暂停', 'Auto · Paused')
+                              : tr(lang, '自动打坐 · 已关闭', 'Auto · Off')}
                           </span>
                         </button>
                       )}
                       {autoMeditateUnlocked && autoMeditateEnabled && autoMeditatePauseReason && (
                         <span className="text-[11px] text-amber-300/90 font-sans text-center leading-snug">
-                          {autoMeditatePauseReason} · 脱离后自动恢复
+                          {autoMeditatePauseReason}
                         </span>
                       )}
                     </div>
 
                     <span className="text-xs text-zinc-500 font-sans text-center leading-relaxed max-w-full">
-                      Space 快捷打坐 · 修炼效率 +{(calcEff() * 100).toFixed(0)}%
+                      {tr(lang, `Space 快捷打坐 · 修炼效率 +${(calcEff() * 100).toFixed(0)}%`, `Space to meditate · Eff +${(calcEff() * 100).toFixed(0)}%`)}
                     </span>
 
                     {/* Mobile Compact Breakthrough Strip inside Meditate view */}
                     <div className="lg:hidden w-full pt-3 mt-1 border-t border-white/[0.05] space-y-2">
                       <div className="flex items-center justify-between text-xs font-sans tabular-nums">
-                        <span className="text-zinc-400">破境进度</span>
+                        <span className="text-zinc-400">{tr(lang, '破境进度', 'Breakthrough')}</span>
                         <span className="text-zinc-200 font-medium">
-                          {rNext ? `${rCurrent.name} → ${rNext.name} (${btChancePct.toFixed(1)}%)` : `${rCurrent.name} · 极境圆满`}
+                          {rNext ? `${realmLabel(lang, S.realm, rCurrent.name)} → ${realmLabel(lang, S.realm + 1, rNext.name)} (${btChancePct.toFixed(1)}%)` : `${realmLabel(lang, S.realm, rCurrent.name)} · MAX`}
                         </span>
                       </div>
                       <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
@@ -3047,7 +3916,7 @@ export default function App() {
                             : 'border-purple-500/25 bg-purple-500/10 text-[#c4b0ff] hover:border-purple-400/50'
                         }`}
                       >
-                        <span>{canAttemptBreakthrough ? '修为已满 · 立即渡劫破境' : '合掌冲关破境'}</span>
+                        <span>{canAttemptBreakthrough ? tr(lang, '修为已满 · 立即渡劫破境', 'Ready · Break Through') : tr(lang, '合掌冲关破境', 'Attempt Breakthrough')}</span>
                         <span className="font-sans text-xs tabular-nums">{cultProgressPct.toFixed(0)}%</span>
                       </button>
                     </div>
@@ -3059,9 +3928,9 @@ export default function App() {
                   } lg:flex xl:col-span-7 min-w-0 p-4 lg:p-6 rounded-2xl border border-white/[0.07] bg-[#0a0a14] flex-col justify-between gap-4 lg:gap-5`}>
                     <div className="space-y-3">
                       <div className="flex items-center justify-between text-[13px]">
-                        <span className="text-zinc-400 font-sans">破境进度</span>
+                        <span className="text-zinc-400 font-sans">{tr(lang, '破境进度', 'Breakthrough')}</span>
                         <span className="text-zinc-200 font-sans font-medium tabular-nums">
-                          {rNext ? `${rCurrent.name} → ${rNext.name} (${btChancePct.toFixed(1)}%)` : `${rCurrent.name} · 极境圆满`}
+                          {rNext ? `${realmLabel(lang, S.realm, rCurrent.name)} → ${realmLabel(lang, S.realm + 1, rNext.name)} (${btChancePct.toFixed(1)}%)` : `${realmLabel(lang, S.realm, rCurrent.name)} · MAX`}
                         </span>
                       </div>
                       <div className="h-2.5 rounded-full bg-white/[0.05] overflow-hidden">
@@ -3078,7 +3947,7 @@ export default function App() {
                             : 'border-purple-500/25 bg-purple-500/10 text-[#c4b0ff] hover:border-purple-400/50'
                         }`}
                       >
-                        <span>{canAttemptBreakthrough ? '修为已满 · 立即渡劫破境' : '合掌冲关破境'}</span>
+                        <span>{canAttemptBreakthrough ? tr(lang, '修为已满 · 立即渡劫破境', 'Ready · Break Through') : tr(lang, '合掌冲关破境', 'Attempt Breakthrough')}</span>
                         <span className="font-sans text-xs tabular-nums">{cultProgressPct.toFixed(0)}%</span>
                       </button>
                     </div>
@@ -3116,15 +3985,19 @@ export default function App() {
                       <button
                         onClick={() => setActiveModal('cave')}
                         className={`h-11 lg:h-10 px-3.5 rounded-xl border text-[13px] flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
-                          S.seclusion?.active
-                            ? 'border-purple-400/50 bg-purple-500/10 text-purple-200 hover:border-purple-300'
-                            : 'border-white/[0.07] bg-white/[0.02] hover:border-amber-400/40 hover:bg-amber-500/10 text-zinc-200'
+                          S.gardenPlot === 2 && (S.gardenTurnsLeft ?? 0) <= 0
+                            ? 'border-emerald-400/55 bg-emerald-500/12 text-emerald-200 hover:border-emerald-300'
+                            : S.seclusion?.active
+                              ? 'border-purple-400/50 bg-purple-500/10 text-purple-200 hover:border-purple-300'
+                              : 'border-white/[0.07] bg-white/[0.02] hover:border-amber-400/40 hover:bg-amber-500/10 text-zinc-200'
                         }`}
                       >
                         <span className="truncate tabular-nums">
-                          {S.seclusion?.active
-                            ? `闭关中 · ${formatCountdown(S.seclusion.endTime - nowMs)}`
-                            : `洞府 · ${caveCurrent.name}`}
+                          {S.gardenPlot === 2 && (S.gardenTurnsLeft ?? 0) <= 0
+                            ? tr(lang, '洞府 · 药园可采', 'Cave · Herbs Ready')
+                            : S.seclusion?.active
+                              ? `${tr(lang, '闭关中', 'Secluding')} · ${formatCountdown(S.seclusion.endTime - nowMs)}`
+                              : `${tr(lang, '洞府', 'Cave')} · ${caveCurrent.name}`}
                         </span>
                         <ChevronRight size={15} className="opacity-60 shrink-0" />
                       </button>
@@ -3163,11 +4036,13 @@ export default function App() {
                     </div>
                   ) : (
                     <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 lg:gap-3">
-                      {S.heartMethods.map(hm => (
+                      {S.heartMethods.map(hm => {
+                        const hmEn = HEART_METHOD_EN[hm.id];
+                        return (
                         <div key={hm.id} className="p-3 lg:p-3.5 rounded-xl border border-white/[0.07] bg-[#0a0a14] flex items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="text-[13px] font-semibold text-purple-300 truncate">{hm.name}</p>
-                            <p className="text-xs text-zinc-500 font-sans truncate mt-0.5">{hm.desc}</p>
+                            <p className="text-[13px] font-semibold text-purple-300 truncate">{lang === 'en' && hmEn ? hmEn.name : hm.name}</p>
+                            <p className="text-xs text-zinc-500 font-sans truncate mt-0.5">{lang === 'en' && hmEn ? hmEn.desc : hm.desc}</p>
                           </div>
                           <button
                             onClick={() => {
@@ -3177,14 +4052,15 @@ export default function App() {
                                 heartMethods: prev.heartMethods.filter(h => h.id !== hm.id),
                                 inv: [...prev.inv, { id: hm.id, qty: 1 }]
                               }));
-                              addLog(`剥离【${hm.name}】心法，残印返回乾坤袋。`, 'system');
+                              addLog(tr(lang, `剥离【${hm.name}】心法，残印返回乾坤袋。`, `Unequipped [${hmEn?.name || hm.name}].`), 'system');
                             }}
                             className="text-xs text-rose-400 hover:text-rose-300 shrink-0 cursor-pointer font-sans"
                           >
-                            卸下
+                            {tr(lang, '卸下', 'Off')}
                           </button>
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -3196,32 +4072,37 @@ export default function App() {
               <div className="max-w-5xl w-full mx-auto space-y-3.5 lg:space-y-5">
                 {!S.sect ? (
                   <div className="grid grid-cols-2 gap-2.5 lg:gap-4">
-                    {SECTS.map(s => (
-                      <div key={s.id} className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-col justify-between gap-3 lg:gap-4">
-                        <div>
-                          <div className="flex items-center justify-between gap-1.5">
-                            <span className="text-sm lg:text-base font-bold" style={{ color: s.color }}>{s.name}</span>
-                            <span className="text-[11px] lg:text-xs text-zinc-500 font-sans">需 {REALMS[s.needRealm].name}</span>
+                    {SECTS.map(s => {
+                      const sEn = SECT_EN[s.id];
+                      return (
+                        <div key={s.id} className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-col justify-between gap-3 lg:gap-4">
+                          <div>
+                            <div className="flex items-center justify-between gap-1.5">
+                              <span className="text-sm lg:text-base font-bold" style={{ color: s.color }}>{lang === 'en' && sEn ? sEn.name : s.name}</span>
+                              <span className="text-[11px] lg:text-xs text-zinc-500 font-sans">{tr(lang, '需 ', 'Req ')}{realmLabel(lang, s.needRealm, REALMS[s.needRealm].name)}</span>
+                            </div>
+                            <p className="text-xs lg:text-[13px] text-zinc-400 mt-1.5 lg:mt-2 font-sans leading-relaxed">{lang === 'en' && sEn ? sEn.desc : s.desc}</p>
                           </div>
-                          <p className="text-xs lg:text-[13px] text-zinc-400 mt-1.5 lg:mt-2 font-sans leading-relaxed">{s.desc}</p>
+                          <button
+                            onClick={() => joinSect(s.id)}
+                            className="h-9 lg:h-10 px-3 lg:px-4 rounded-xl border border-white/[0.08] hover:border-emerald-400/40 hover:bg-emerald-500/10 text-xs lg:text-[13px] text-zinc-200 hover:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
+                          >
+                            {tr(lang, '拜入宗门', 'Join Sect')}
+                          </button>
                         </div>
-                        <button
-                          onClick={() => joinSect(s.id)}
-                          className="h-9 lg:h-10 px-3 lg:px-4 rounded-xl border border-white/[0.08] hover:border-emerald-400/40 hover:bg-emerald-500/10 text-xs lg:text-[13px] text-zinc-200 hover:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
-                        >
-                          拜入宗门
-                        </button>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : (
                   <div className="space-y-3 lg:space-y-5">
                     {/* Sect Header Bar */}
                     <div className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 lg:gap-4">
                       <div>
-                        <h4 className="text-sm lg:text-base font-bold text-[#c4b0ff]">{currentSect?.name}</h4>
+                        <h4 className="text-sm lg:text-base font-bold text-[#c4b0ff]">
+                          {currentSect ? (lang === 'en' ? (SECT_EN[currentSect.id]?.name || currentSect.name) : currentSect.name) : ''}
+                        </h4>
                         <p className="text-xs lg:text-[13px] text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
-                          {['外门弟子', '内门执事', '宗门长老', '隐世宗主'][S.sectRank]} · 贡献 <span className="text-amber-300 font-semibold">{S.sectContribute}</span> · 任务 {S.sectMissions} · 大比 {S.tournamentWins}
+                          {lang === 'en' ? (SECT_RANK_EN[S.sectRank] || 'Disciple') : ['外门弟子', '内门执事', '宗门长老', '隐世宗主'][S.sectRank]} · {tr(lang, '贡献', 'Contrib')} <span className="text-amber-300 font-semibold">{S.sectContribute}</span> · {tr(lang, '任务', 'Quests')} {S.sectMissions} · {tr(lang, '大比', 'Wins')} {S.tournamentWins}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 font-sans">
@@ -3229,13 +4110,13 @@ export default function App() {
                           onClick={promoteSect}
                           className="h-8 lg:h-9 px-3 lg:px-4 rounded-xl border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
                         >
-                          {S.sectRank >= 3 ? '已至宗主' : `晋升 (${[400, 1500, 4500][S.sectRank]}贡献)`}
+                          {S.sectRank >= 3 ? tr(lang, '已至宗主', 'Max Rank') : `${tr(lang, '晋升', 'Promote')} (${[400, 1500, 4500][S.sectRank]})`}
                         </button>
                         <button
                           onClick={leaveSect}
                           className="h-8 lg:h-9 px-3 lg:px-4 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
                         >
-                          退出宗门
+                          {tr(lang, '退出宗门', 'Leave')}
                         </button>
                       </div>
                     </div>
@@ -3243,9 +4124,9 @@ export default function App() {
                     {/* Sect Sub-Tab Strip */}
                     <div className="grid grid-cols-3 lg:inline-flex items-center gap-1 lg:gap-1.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06] font-sans">
                       {([
-                        { key: 'overview', label: '宗门事务' },
-                        { key: 'missions', label: '功德悬赏榜' },
-                        { key: 'techs', label: '藏经秘术' },
+                        { key: 'overview', label: tr(lang, '宗门事务', 'Affairs') },
+                        { key: 'missions', label: tr(lang, '功德悬赏榜', 'Bounties') },
+                        { key: 'techs', label: tr(lang, '藏经秘术', 'Techs') },
                       ] as const).map(st => (
                         <button
                           key={st.key}
@@ -3363,25 +4244,25 @@ export default function App() {
                                 <div key={m.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border border-white/[0.07] bg-[#0a0a14] rounded-2xl flex-col sm:flex-row sm:items-center justify-between gap-2 lg:gap-3`}>
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-2 text-[13px] lg:text-sm">
-                                      <span className="font-bold text-zinc-100">{m.name}</span>
+                                      <span className="font-bold text-zinc-100">{lang === 'en' ? (MISSION_EN[m.id]?.name || m.name) : m.name}</span>
                                       <span className="text-zinc-600">·</span>
-                                      <span className="text-xs text-zinc-500 truncate">{m.desc}</span>
+                                      <span className="text-xs text-zinc-500 truncate">{lang === 'en' ? (MISSION_EN[m.id]?.desc || m.desc) : m.desc}</span>
                                     </div>
                                     <div className="text-[11px] lg:text-xs text-zinc-400 mt-1 lg:mt-1.5 tabular-nums flex flex-wrap items-center gap-2">
-                                      <span className="text-amber-300">灵石 ~{estStones}</span>
+                                      <span className="text-amber-300">{tr(lang, `灵石 ~${estStones}`, `Stones ~${estStones}`)}</span>
                                       <span className="text-zinc-700">·</span>
-                                      <span className="text-[#c4b0ff]">贡献 +{estContrib}</span>
+                                      <span className="text-[#c4b0ff]">{tr(lang, `贡献 +${estContrib}`, `Contrib +${estContrib}`)}</span>
                                       <span className="text-zinc-700">·</span>
-                                      <span className="text-sky-300">修为 +{estCult}</span>
+                                      <span className="text-sky-300">{tr(lang, `修为 +${estCult}`, `Cult +${estCult}`)}</span>
                                       <span className="text-zinc-700">·</span>
-                                      <span className="text-zinc-500">体力 {m.energyCost}</span>
+                                      <span className="text-zinc-500">{tr(lang, `体力 ${m.energyCost}`, `Energy ${m.energyCost}`)}</span>
                                     </div>
                                   </div>
                                   <button
                                     onClick={() => doSectMission(m)}
                                     className="h-8 lg:h-9 px-3.5 lg:px-4 rounded-xl border border-purple-400/35 hover:border-purple-400 hover:bg-purple-500/15 text-[#d6c8ff] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap shrink-0"
                                   >
-                                    领命前往
+                                    {tr(lang, '领命前往', 'Accept')}
                                   </button>
                                 </div>
                               );
@@ -3396,7 +4277,7 @@ export default function App() {
                                 className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
                               >
                                 <ChevronLeft size={14} />
-                                <span>上一页</span>
+                                <span>{tr(lang, '上一页', 'Prev')}</span>
                               </button>
                               <span className="text-zinc-500 tabular-nums">{sectMissionPage + 1} / {totalMissionPages}</span>
                               <button
@@ -3405,7 +4286,7 @@ export default function App() {
                                 onClick={() => setSectMissionPage(p => Math.min(totalMissionPages - 1, p + 1))}
                                 className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
                               >
-                                <span>下一页</span>
+                                <span>{tr(lang, '下一页', 'Next')}</span>
                                 <ChevronRight size={14} />
                               </button>
                             </div>
@@ -3430,12 +4311,12 @@ export default function App() {
                                 <div key={tech.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3.5 lg:p-4 border rounded-2xl bg-[#0a0a14] justify-between items-center gap-3 ${isActive ? 'border-emerald-500/40' : 'border-white/[0.07]'}`}>
                                   <div className="min-w-0">
                                     <p className="text-sm font-bold text-zinc-100 truncate">
-                                      {tech.name}
+                                      {lang === 'en' ? (SECT_TECH_EN[tech.id]?.name || tech.name) : tech.name}
                                       <span className="ml-2 text-[11px] font-normal text-zinc-500 font-sans">
-                                        {tech.sect === S.sect ? '本宗秘传' : '通用秘术'}
+                                        {tech.sect === S.sect ? tr(lang, '本宗秘传', 'Sect') : tr(lang, '通用秘术', 'General')}
                                       </span>
                                     </p>
-                                    <p className="text-xs text-zinc-500 font-sans mt-1 truncate">{tech.desc}</p>
+                                    <p className="text-xs text-zinc-500 font-sans mt-1 truncate">{lang === 'en' ? (SECT_TECH_EN[tech.id]?.desc || tech.desc) : tech.desc}</p>
                                   </div>
                                   <button
                                     onClick={() => trainSectTech(tech)}
@@ -3493,10 +4374,10 @@ export default function App() {
                   <div className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-wrap justify-between items-center gap-2.5 lg:gap-3">
                     <div>
                       <h4 className="text-sm font-bold text-cyan-300 tracking-wider">
-                        天火玄鼎 · Lv.{S.alchemyLv}
+                        {tr(lang, `天火玄鼎 · Lv.${S.alchemyLv}`, `Alchemy Furnace · Lv.${S.alchemyLv}`)}
                       </h4>
                       <p className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
-                        经验 {S.alchemyExp}/{S.alchemyLv * 50} · 丹方 {S.recipes.length}/{RECIPES.length} · 灵草 {countItem('herb')}
+                        {tr(lang, `经验 ${S.alchemyExp}/${S.alchemyLv * 50} · 丹方 ${S.recipes.length}/${RECIPES.length} · 灵草 ${countItem('herb')}`, `EXP ${S.alchemyExp}/${S.alchemyLv * 50} · Recipes ${S.recipes.length}/${RECIPES.length} · Herbs ${countItem('herb')}`)}
                       </p>
                     </div>
                     <button
@@ -3507,7 +4388,7 @@ export default function App() {
                           : 'border-white/[0.08] text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      {S.autoAlchemy ? '自动炼丹：开启' : '自动炼丹：关闭'}
+                      {S.autoAlchemy ? tr(lang, '自动炼丹：开启', 'Auto Brew: ON') : tr(lang, '自动炼丹：关闭', 'Auto Brew: OFF')}
                     </button>
                   </div>
 
@@ -3518,48 +4399,55 @@ export default function App() {
                       const herbCount = countItem('herb');
                       const canCraft = learned && herbCount >= rcp.need;
 
-                      const brewPill = () => {
-                        playSound('loot', isMuted);
-                        if (herbCount < rcp.need) {
-                          addLog('囊空如洗，并无足量灵草支持炼制。', 'danger');
+                      const brewPill = (requestedQty = 1) => {
+                        const maxQty = Math.floor(herbCount / rcp.need);
+                        const qty = Math.min(requestedQty === -1 ? maxQty : requestedQty, maxQty);
+                        if (qty <= 0) {
+                          addLog(tr(lang, '囊空如洗，并无足量灵草支持炼制。', 'Not enough herbs to brew.'), 'danger');
                           return;
                         }
-                        let nextInv = [...S.inv];
+                        playSound('loot', isMuted);
+                        let nextInv = S.inv.map(x => ({ ...x }));
                         const idx = nextInv.findIndex(x => x.id === 'herb');
                         if (idx !== -1) {
-                          nextInv[idx].qty -= rcp.need;
+                          nextInv[idx].qty -= rcp.need * qty;
                           if (nextInv[idx].qty <= 0) nextInv = nextInv.filter(x => x.id !== 'herb');
                         }
 
-                        const qualityRoll = Math.random();
                         const formBonus = getFormationBonus();
                         const sectTech = getSectTechBonus();
                         const sectAlchBonus = (S.sect === 'dan' ? 0.12 : 0) + (sectTech.effect === 'alchemy' && sectTech.val ? sectTech.val : 0) + (formBonus.alchemy || 0);
                         const alchBonus = Math.min(3, Math.floor((S.alchemyLv - 1) / 2)) * 0.05 + sectAlchBonus;
-                        const roll = qualityRoll - S.luck * 0.005 - alchBonus;
 
-                        const yields = rcp.yield + (S.sect === 'dan' ? 1 : 0) + (Math.random() < S.luck * 0.012 ? 1 : 0);
-                        let bonusYield = 0;
-                        let qString = '中品';
-                        if (roll < 0.04) {
-                          bonusYield = 1;
-                          qString = '九重仙迹极品';
-                          addLog('✦✦ 祥瑞紫光耀九天！炼出万载难逢的【极品】灵丹！✦✦', 'gold');
-                        } else if (roll < 0.2) {
-                          qString = '上品';
+                        let totalYield = 0;
+                        let totalExt = 0;
+                        let bestQ = '中品';
+                        for (let i = 0; i < qty; i++) {
+                          const roll = Math.random() - S.luck * 0.005 - alchBonus;
+                          const yields = rcp.yield + (S.sect === 'dan' ? 1 : 0) + (Math.random() < S.luck * 0.012 ? 1 : 0);
+                          let bonusYield = 0;
+                          if (roll < 0.04) {
+                            bonusYield = 1;
+                            totalExt += 1;
+                            bestQ = '九重仙迹极品';
+                          } else if (roll < 0.2 && bestQ === '中品') {
+                            bestQ = '上品';
+                          }
+                          totalYield += yields + bonusYield;
+                        }
+                        if (totalExt > 0) {
+                          addLog(tr(lang, `✦✦ 祥瑞紫光耀九天！炼出极品灵丹 ×${totalExt}！✦✦`, `✦✦ Brewed ${totalExt} Extreme quality pill(s)! ✦✦`), 'gold');
                         }
 
                         const existing = nextInv.find(x => x.id === rcp.result);
-                        if (existing) existing.qty += yields + bonusYield;
-                        else nextInv.push({ id: rcp.result, qty: yields + bonusYield });
+                        if (existing) existing.qty += totalYield;
+                        else nextInv.push({ id: rcp.result, qty: totalYield });
 
-                        const ext = roll < 0.04 ? 1 : 0;
-                        const expAdded = 10 + rcp.need * 5;
+                        const expAdded = (10 + rcp.need * 5) * qty;
                         let nextExp = S.alchemyExp + expAdded;
                         let nextLv = S.alchemyLv;
-                        const req = nextLv * 50;
-                        if (nextExp >= req && nextLv < 10) {
-                          nextExp -= req;
+                        while (nextLv < 10 && nextExp >= nextLv * 50) {
+                          nextExp -= nextLv * 50;
                           nextLv++;
                           addLog(`[功德满载] 丹火境界升华，修习成十方炼丹天师 Lv ${nextLv}！`, 'success');
                         }
@@ -3567,34 +4455,63 @@ export default function App() {
                         setS(prev => ({
                           ...prev,
                           inv: nextInv,
-                          totalAlchemy: prev.totalAlchemy + 1,
+                          totalAlchemy: prev.totalAlchemy + qty,
                           alchemyExp: nextExp,
                           alchemyLv: nextLv,
-                          extremePills: prev.extremePills + ext
+                          extremePills: prev.extremePills + totalExt
                         }));
 
-                        addLog(`融晶炼火！成功制出【${ITEMS.find(x => x.id === rcp.result)?.name}】×${yields + bonusYield} [品级: ${qString}]。炼气资质经验 +${expAdded}。`, 'success');
+                        const resDef = ITEMS.find(x => x.id === rcp.result);
+                        addLog(
+                          tr(
+                            lang,
+                            `融晶炼火！炼制 ${qty} 炉得【${resDef?.name}】×${totalYield} [最高: ${bestQ}]，经验 +${expAdded}。`,
+                            `Brewed ${qty}× batch → ${resDef ? itemName(lang, resDef.id, resDef.name) : rcp.result} ×${totalYield} (EXP +${expAdded}).`
+                          ),
+                          'success'
+                        );
                       };
+                      const maxBrewQty = Math.floor(herbCount / rcp.need);
 
                       return (
                         <div key={rcp.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border rounded-2xl bg-[#0a0a14] flex-col sm:flex-row sm:items-center justify-between gap-2 lg:gap-3 ${learned ? 'border-white/[0.07]' : 'border-dashed border-white/[0.05] opacity-50'}`}>
                           <div className="min-w-0">
-                            <span className="text-[13px] lg:text-sm font-bold text-zinc-200 block truncate">{rcp.name}</span>
-                            <span className="text-[11px] lg:text-xs text-zinc-500 font-sans mt-0.5 lg:mt-1 block truncate">{rcp.desc}</span>
+                            <span className="text-[13px] lg:text-sm font-bold text-zinc-200 block truncate">{lang === 'en' ? (RECIPE_EN[rcp.id]?.name || rcp.name) : rcp.name}</span>
+                            <span className="text-[11px] lg:text-xs text-zinc-500 font-sans mt-0.5 lg:mt-1 block truncate">{lang === 'en' ? (RECIPE_EN[rcp.id]?.desc || rcp.desc) : rcp.desc}</span>
                           </div>
                           {learned ? (
-                            <button
-                              onClick={brewPill}
-                              className={`h-8 lg:h-9 px-3 lg:px-3.5 rounded-xl text-xs lg:text-[13px] border font-sans transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                                canCraft
-                                  ? 'border-emerald-400/40 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20'
-                                  : 'border-white/[0.06] text-zinc-500 cursor-not-allowed'
-                              }`}
-                            >
-                              {canCraft ? `炼制 (草×${rcp.need})` : `缺草 (需${rcp.need})`}
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0 font-sans">
+                              <button
+                                onClick={() => brewPill(1)}
+                                className={`h-8 lg:h-9 px-2.5 lg:px-3 rounded-xl text-xs border transition-colors whitespace-nowrap cursor-pointer ${
+                                  canCraft
+                                    ? 'border-emerald-400/40 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20'
+                                    : 'border-white/[0.06] text-zinc-500 cursor-not-allowed'
+                                }`}
+                              >
+                                {canCraft ? tr(lang, `炼制 (${rcp.need})`, `Brew (${rcp.need})`) : tr(lang, `缺草 (${rcp.need})`, `Need ${rcp.need}`)}
+                              </button>
+                              {maxBrewQty >= 2 && (
+                                <button
+                                  onClick={() => brewPill(5)}
+                                  className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-emerald-400/30 text-emerald-200 bg-emerald-500/[0.07] hover:bg-emerald-500/20 cursor-pointer"
+                                  title={tr(lang, '批量炼制 5 炉', 'Brew up to 5×')}
+                                >
+                                  ×{Math.min(5, maxBrewQty)}
+                                </button>
+                              )}
+                              {maxBrewQty >= 6 && (
+                                <button
+                                  onClick={() => brewPill(-1)}
+                                  className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-amber-400/35 text-amber-200 bg-amber-500/[0.08] hover:bg-amber-500/20 cursor-pointer"
+                                  title={tr(lang, '一键全部炼制', 'Brew Max')}
+                                >
+                                  {tr(lang, '全炼', 'Max')}
+                                </button>
+                              )}
+                            </div>
                           ) : (
-                            <span className="text-xs text-zinc-600 font-sans shrink-0">未解锁</span>
+                            <span className="text-xs text-zinc-600 font-sans shrink-0">{tr(lang, '未解锁', 'Locked')}</span>
                           )}
                         </div>
                       );
@@ -3661,32 +4578,42 @@ export default function App() {
                       <div>
                         <h4 className="text-sm font-bold text-amber-300 tracking-wider flex items-center gap-2">
                           <Hammer size={15} className="text-amber-400" />
-                          <span>离火炼器坊 · Lv.{artifactLv}</span>
+                          <span>{tr(lang, `离火炼器坊 · Lv.${artifactLv}`, `Artifact Forge · Lv.${artifactLv}`)}</span>
                         </h4>
                         <p className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
-                          经验 {artifactExp}/{artifactLv * 60} · 图谱 {ownedBps.length}/{ARTIFACT_BLUEPRINTS.length} · 已铸 {S.totalForged || 0} 件 · 灵石 {S.stones}
+                          {tr(lang, `经验 ${artifactExp}/${artifactLv * 60} · 图谱 ${ownedBps.length}/${ARTIFACT_BLUEPRINTS.length} · 已铸 ${S.totalForged || 0} 件 · 灵石 ${S.stones}`, `EXP ${artifactExp}/${artifactLv * 60} · BPs ${ownedBps.length}/${ARTIFACT_BLUEPRINTS.length} · Forged ${S.totalForged || 0} · Stones ${S.stones}`)}
                         </p>
                       </div>
                       <div className="inline-flex p-1 rounded-xl bg-white/[0.04] border border-white/[0.06] font-sans">
                         <button
                           type="button"
                           onClick={() => { playSound('click', isMuted); setArtifactSubTab('forge'); }}
-                          className={`h-7 lg:h-8 px-3 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
+                          className={`h-7 lg:h-8 px-2.5 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
                             artifactSubTab === 'forge' ? 'bg-amber-500/20 text-amber-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
                           <Hammer size={12} />
-                          <span>图谱铸造</span>
+                          <span>{tr(lang, '图谱铸造', 'Forge')}</span>
                         </button>
                         <button
                           type="button"
                           onClick={() => { playSound('click', isMuted); setArtifactSubTab('enchant'); }}
-                          className={`h-7 lg:h-8 px-3 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
+                          className={`h-7 lg:h-8 px-2.5 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
                             artifactSubTab === 'enchant' ? 'bg-purple-500/20 text-purple-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'
                           }`}
                         >
                           <Sparkles size={12} />
-                          <span>淬炼附魔</span>
+                          <span>{tr(lang, '淬炼附魔', 'Enchant')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { playSound('click', isMuted); setArtifactSubTab('tribulation'); }}
+                          className={`h-7 lg:h-8 px-2.5 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
+                            artifactSubTab === 'tribulation' ? 'bg-rose-500/20 text-rose-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <Crown size={12} />
+                          <span>{tr(lang, '本命神兵', 'Relics')}</span>
                         </button>
                       </div>
                     </div>
@@ -3750,32 +4677,54 @@ export default function App() {
                                   <div className="flex items-center gap-1.5">
                                     {isWeapon ? <Sword size={13} className="text-rose-400 shrink-0" /> : <Shield size={13} className="text-teal-400 shrink-0" />}
                                     <span className="text-[13px] lg:text-sm font-bold text-zinc-100 truncate">
-                                      {resultItem?.name || bp.name}
+                                      {resultItem ? itemName(lang, resultItem.id, resultItem.name) : bp.name}
                                     </span>
                                     <span className="text-[11px] text-zinc-500 font-sans shrink-0">
-                                      · {isWeapon ? '武器' : '护甲'}
+                                      · {isWeapon ? tr(lang, '武器', 'Weapon') : tr(lang, '护甲', 'Armor')}
                                     </span>
                                   </div>
                                   <p className="text-[11px] lg:text-xs text-amber-300/90 font-sans mt-1">
-                                    {resultItem?.desc} · 需炼器 Lv.{bp.minLevel}
+                                    {resultItem ? itemDesc(lang, resultItem.id, resultItem.desc) : ''} · {tr(lang, `需炼器 Lv.${bp.minLevel}`, `Forge Lv.${bp.minLevel}`)}
                                   </p>
                                 </div>
                                 {learned ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => craftArtifact(bp)}
-                                    className={`h-8 lg:h-9 px-3 lg:px-3.5 rounded-xl text-xs lg:text-[13px] border font-sans transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                                      canForge
-                                        ? 'border-amber-400/50 text-amber-200 bg-amber-500/15 hover:bg-amber-500/25'
-                                        : 'border-white/[0.06] text-zinc-500 hover:border-white/[0.12]'
-                                    }`}
-                                  >
-                                    {!lvOk ? `需Lv.${bp.minLevel}` : '铸造'}
-                                  </button>
+                                  <div className="flex items-center gap-1.5 shrink-0 font-sans">
+                                    <button
+                                      type="button"
+                                      onClick={() => craftArtifact(bp, 1)}
+                                      className={`h-8 lg:h-9 px-2.5 lg:px-3 rounded-xl text-xs border transition-colors whitespace-nowrap cursor-pointer ${
+                                        canForge
+                                          ? 'border-amber-400/50 text-amber-200 bg-amber-500/15 hover:bg-amber-500/25'
+                                          : 'border-white/[0.06] text-zinc-500 hover:border-white/[0.12]'
+                                      }`}
+                                    >
+                                      {!lvOk ? tr(lang, `需Lv.${bp.minLevel}`, `Lv.${bp.minLevel}`) : tr(lang, '铸造', 'Forge')}
+                                    </button>
+                                    {canForge && (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => craftArtifact(bp, 5)}
+                                          className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-amber-400/35 text-amber-200 bg-amber-500/[0.08] hover:bg-amber-500/20 cursor-pointer"
+                                          title={tr(lang, '最多连铸 5 件', 'Forge up to 5×')}
+                                        >
+                                          ×5
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => craftArtifact(bp, -1)}
+                                          className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-rose-400/35 text-rose-200 bg-rose-500/[0.08] hover:bg-rose-500/20 cursor-pointer"
+                                          title={tr(lang, '一键铸造全部可用材料', 'Forge Max')}
+                                        >
+                                          {tr(lang, '全铸', 'Max')}
+                                        </button>
+                                      </>
+                                    )}
+                                  </div>
                                 ) : (
                                   <span className="text-xs text-zinc-600 font-sans shrink-0 flex items-center gap-1">
                                     <Lock size={11} />
-                                    <span>未解锁</span>
+                                    <span>{tr(lang, '未解锁', 'Locked')}</span>
                                   </span>
                                 )}
                               </div>
@@ -3787,12 +4736,12 @@ export default function App() {
                                   const ok = owned >= m.qty;
                                   return (
                                     <span key={m.id} className={`tabular-nums ${ok ? 'text-emerald-300/90' : 'text-zinc-500'}`}>
-                                      {mDef?.name || m.id} {owned}/{m.qty}
+                                      {mDef ? itemName(lang, mDef.id, mDef.name) : m.id} {owned}/{m.qty}
                                     </span>
                                   );
                                 })}
                                 <span className={`tabular-nums ml-auto ${S.stones >= bp.stoneCost ? 'text-amber-300/90' : 'text-rose-400/80'}`}>
-                                  {bp.stoneCost} 灵石
+                                  {bp.stoneCost} {tr(lang, '灵石', 'Stones')}
                                 </span>
                               </div>
                             </div>
@@ -3829,10 +4778,19 @@ export default function App() {
                   {/* ENCHANT & ENHANCE SUB-TAB */}
                   {artifactSubTab === 'enchant' && (
                     <div className="space-y-2.5 lg:space-y-3 overflow-y-auto max-h-[60vh] lg:max-h-none pr-0.5">
+                      <div className="px-3 py-2 rounded-xl border border-purple-400/20 bg-purple-500/[0.05] text-[11px] font-sans text-purple-200/90">
+                        {tr(
+                          lang,
+                          '✦ 铭纹法则：仅【已装备】兵甲的附魔铭纹会计入人物战力面板；储物袋中未装备的铭纹暂不生效。',
+                          '✦ Enchant Rule: Only enchantments on currently equipped gear contribute to your combat stats.'
+                        )}
+                      </div>
                       {gearEntries.length === 0 ? (
                         <div className="p-8 border border-dashed border-white/[0.08] rounded-2xl bg-[#0a0a14] text-center space-y-1.5">
-                          <p className="text-sm text-zinc-400">暂无可淬炼的武器或护甲</p>
-                          <p className="text-xs text-zinc-600 font-sans">可前往【图谱铸造】锻造兵甲，或在万宝坊市、秘境中获取装备。</p>
+                          <p className="text-sm text-zinc-400">{tr(lang, '暂无可淬炼的武器或护甲', 'No weapons or armor to refine')}</p>
+                          <p className="text-xs text-zinc-600 font-sans">
+                            {tr(lang, '可前往【图谱铸造】锻造兵甲，或在万宝坊市、秘境中获取装备。', 'Forge gear in the Forge tab, or obtain gear from the Market and Realms.')}
+                          </p>
                         </div>
                       ) : (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 lg:gap-3.5">
@@ -3845,11 +4803,17 @@ export default function App() {
                             const scaledVal = itemDef.effect === 'eff'
                               ? `+${Math.round(itemDef.val * statMult * 100)}%`
                               : `+${Math.floor(itemDef.val * statMult)}`;
-                            const statLabel = itemDef.effect === 'atk' ? '攻击' : itemDef.effect === 'def' ? '防御' : itemDef.effect === 'hp' ? '生命' : '修炼';
+                            const statLabel = itemDef.effect === 'atk'
+                              ? tr(lang, '攻击', 'ATK')
+                              : itemDef.effect === 'def'
+                                ? tr(lang, '防御', 'DEF')
+                                : itemDef.effect === 'hp'
+                                  ? tr(lang, '生命', 'HP')
+                                  : tr(lang, '修炼', 'Cult');
                             const meta = getItemDisplayMeta(itemDef);
 
                             const upMatId = lv < 5 ? 'stone_up' : 'stone_high';
-                            const upMatName = lv < 5 ? '玄铁' : '陨铁';
+                            const upMatName = lv < 5 ? tr(lang, '玄铁', 'Iron') : tr(lang, '陨铁', 'Meteor');
                             const upMatQty = lv < 5 ? 1 + Math.floor(lv / 2) : 1 + Math.floor((lv - 5) / 2);
                             const upStoneCost = (lv + 1) * (lv < 5 ? 120 : 280);
                             const canUpgrade = lv < 10 && countItem(upMatId) >= upMatQty && S.stones >= upStoneCost;
@@ -3862,16 +4826,18 @@ export default function App() {
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-1.5 flex-wrap">
-                                      <span className={`text-[13px] lg:text-sm font-bold ${meta.color}`}>{itemDef.name}</span>
+                                      <span className={`text-[13px] lg:text-sm font-bold ${meta.color}`}>{itemName(lang, itemDef.id, itemDef.name)}</span>
                                       {lv > 0 && <span className="text-xs text-sky-300 font-sans tabular-nums">+{lv}</span>}
                                       <span className={`text-[11px] font-sans ${equipped ? 'text-amber-300' : 'text-zinc-500'}`}>
-                                        · {equipped ? '已装备' : '储物袋'}
+                                        · {equipped ? tr(lang, '已装备', 'Equipped') : tr(lang, '储物袋', 'In Bag')}
                                       </span>
                                     </div>
                                     <div className="text-xs text-zinc-400 font-sans mt-1 flex items-center gap-2 flex-wrap tabular-nums">
                                       <span>{statLabel} {scaledVal}</span>
                                       {ench && (
-                                        <span className="text-purple-300">· 铭纹 [{ench.type} +{ench.bonus}]</span>
+                                        <span className={equipped ? 'text-purple-300' : 'text-zinc-500'}>
+                                          · {tr(lang, '铭纹', 'Ench')} [{ench.type} +{ench.bonus}] ({equipped ? tr(lang, '生效中', 'Active') : tr(lang, '未装备', 'Inactive')})
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -3889,9 +4855,9 @@ export default function App() {
                                           ? 'border-sky-400/45 text-sky-200 bg-sky-500/10 hover:bg-sky-500/20'
                                           : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
                                     }`}
-                                    title={lv >= 10 ? '已达最高强化等级' : `消耗${upMatName}×${upMatQty} + ${upStoneCost}灵石`}
+                                    title={lv >= 10 ? tr(lang, '已达最高强化等级', 'Max level') : tr(lang, `消耗${upMatName}×${upMatQty} + ${upStoneCost}灵石`, `Costs ${upMatName}×${upMatQty} + ${upStoneCost}`)}
                                   >
-                                    {lv >= 10 ? '已满阶' : `强化(${upMatName}${upMatQty})`}
+                                    {lv >= 10 ? tr(lang, '已满阶', 'MAX') : `${tr(lang, '强化', 'Up')}(${upMatName}${upMatQty})`}
                                   </button>
                                   <button
                                     type="button"
@@ -3901,9 +4867,9 @@ export default function App() {
                                         ? 'border-purple-400/40 text-purple-200 bg-purple-500/10 hover:bg-purple-500/20'
                                         : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
                                     }`}
-                                    title="消耗附魔石×1 + 150灵石（随机 +4~15）"
+                                    title={tr(lang, '消耗附魔石×1 + 150灵石（随机 +4~15）', 'Stone×1 + 150 (+4~15)')}
                                   >
-                                    附魔石(150)
+                                    {tr(lang, '附魔石(150)', 'Stone(150)')}
                                   </button>
                                   <button
                                     type="button"
@@ -3913,9 +4879,9 @@ export default function App() {
                                         ? 'border-amber-400/45 text-amber-200 bg-amber-500/10 hover:bg-amber-500/20'
                                         : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
                                     }`}
-                                    title="消耗附魔水晶×1 + 400灵石（随机 +10~34）"
+                                    title={tr(lang, '消耗附魔水晶×1 + 400灵石（随机 +10~34）', 'Crystal×1 + 400 (+10~34)')}
                                   >
-                                    水晶(400)
+                                    {tr(lang, '水晶(400)', 'Crystal(400)')}
                                   </button>
                                 </div>
                               </div>
@@ -3925,79 +4891,478 @@ export default function App() {
                       )}
                     </div>
                   )}
+
+                  {/* TRIBULATION WEAPONS SUB-TAB */}
+                  {artifactSubTab === 'tribulation' && (
+                    <div className="space-y-3">
+                      <div className="p-3 rounded-xl border border-rose-500/20 bg-rose-500/[0.05] text-xs font-sans text-rose-200/90 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          {tr(
+                            lang,
+                            '元婴期（第12重）后可祭炼本命渡劫神兵，每件永久提供高额属性及 +3% 破境/渡劫成功率。',
+                            'Unlocks at Nascent Soul (Realm 12). Each bound relic permanently boosts stats and grants +3% Breakthrough chance.'
+                          )}
+                        </span>
+                        <span className="tabular-nums text-amber-300 font-medium shrink-0">
+                          {tr(lang, `已祭炼 ${tribWeaponBonus.count}/${TRIBULATION_WEAPONS.length} · 破境 +${Math.round(tribWeaponBonus.btBonus * 100)}%`, `Bound ${tribWeaponBonus.count}/${TRIBULATION_WEAPONS.length} · BT +${Math.round(tribWeaponBonus.btBonus * 100)}%`)}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 lg:gap-3.5">
+                        {TRIBULATION_WEAPONS.map(tw => {
+                          const owned = Boolean(S.tribulationWeapons?.[tw.id]);
+                          const unlocked = S.realm >= 12;
+                          const canBuy = unlocked && !owned && S.stones >= tw.price;
+                          const twEn = TRIB_WEAPON_EN[tw.id];
+                          return (
+                            <div
+                              key={tw.id}
+                              className={`p-4 border rounded-2xl bg-[#0a0a14] flex flex-col justify-between gap-3 ${
+                                owned
+                                  ? 'border-amber-400/50 bg-amber-500/[0.06]'
+                                  : unlocked
+                                    ? 'border-white/[0.08]'
+                                    : 'border-dashed border-white/[0.06] opacity-55'
+                              }`}
+                            >
+                              <div className="space-y-1.5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-sm font-bold text-amber-200 flex items-center gap-1.5">
+                                    <Crown size={14} className="text-amber-400" />
+                                    {lang === 'en' && twEn ? twEn.name : tw.name}
+                                  </span>
+                                  {owned && (
+                                    <span className="text-[11px] font-sans text-emerald-300">{tr(lang, '已认主', 'Bound')}</span>
+                                  )}
+                                </div>
+                                <p className="text-xs text-zinc-400 font-sans">
+                                  {lang === 'en' && twEn ? twEn.desc : tw.desc}
+                                </p>
+                                <div className="flex flex-wrap gap-2 text-[11px] font-sans pt-1 tabular-nums">
+                                  {tw.atk && <span className="text-rose-300">{tr(lang, '攻击', 'ATK')} +{tw.atk}</span>}
+                                  {tw.def && <span className="text-teal-300">{tr(lang, '防御', 'DEF')} +{tw.def}</span>}
+                                  {tw.hp && <span className="text-emerald-300">{tr(lang, '生命', 'HP')} +{tw.hp}</span>}
+                                  <span className="text-amber-300">{tr(lang, '破境', 'BT')} +3%</span>
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                disabled={owned || !unlocked}
+                                onClick={() => buyTribulationWeapon(tw)}
+                                className={`h-9 w-full rounded-xl border text-xs font-sans transition-colors cursor-pointer tabular-nums ${
+                                  owned
+                                    ? 'border-emerald-400/30 text-emerald-300/80 cursor-default'
+                                    : canBuy
+                                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                                      : 'border-white/[0.07] text-zinc-500 cursor-not-allowed'
+                                }`}
+                              >
+                                {owned
+                                  ? tr(lang, '已祭炼完成', 'Already Bound')
+                                  : !unlocked
+                                    ? tr(lang, `需元婴初期 (${REALMS[12].name})`, `Requires ${REALMS[12].name}`)
+                                    : `${tr(lang, '祭炼神兵', 'Bind Relic')} · ${tw.price} ${tr(lang, '灵石', 'Stones')}`}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}
 
             {/* 4. ADVENTURE VIEW */}
-            {activeTab === 'adventure' && (
-              <div className="max-w-5xl w-full mx-auto space-y-3.5 lg:space-y-5">
-                {S.curZone !== -1 && (
-                  <div className="p-3.5 lg:p-5 border border-amber-400/40 bg-amber-500/[0.04] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 lg:gap-4">
-                    <div>
-                      <div className="text-sm font-bold text-amber-300">
-                        正在探索 · {ZONES[S.curZone].name}
+            {activeTab === 'adventure' && (() => {
+              const maxHp = calcMaxHp();
+              const maxSp = calcMaxSp();
+              const dh = getDaoHeartBonus();
+              const spCostMult = Math.max(0.5, 1 + (dh.spCostBonus || 0));
+              const playerHpPct = Math.max(0, Math.min(100, (S.hp / Math.max(1, maxHp)) * 100));
+              const playerSpPct = Math.max(0, Math.min(100, (S.sp / Math.max(1, maxSp)) * 100));
+
+              return (
+                <div className="max-w-5xl w-full mx-auto space-y-3.5 lg:space-y-4 overflow-y-auto pr-0.5">
+                  {/* Turn-Based Encounter Panel */}
+                  {activeBattle && (() => {
+                    const fxClass =
+                      battleFx === 'playerHit'
+                        ? 'anim-hit-shake anim-flash-red'
+                        : battleFx === 'crit'
+                          ? 'anim-hit-shake anim-flash-gold'
+                          : battleFx === 'heal'
+                            ? 'anim-flash-emerald'
+                            : battleFx === 'enemyHit'
+                              ? 'anim-hit-shake'
+                              : '';
+                    const enemyDisplayName = lang === 'en' ? (MONSTER_EN[activeBattle.name] || activeBattle.name) : activeBattle.name;
+                    const battlePillIds = ['herb', 'herb_adv', 'herb_spirit', 'pill_spirit', 'pill_qi', 'pill_soul', 'pill_life'];
+                    const availableBattlePills = battlePillIds
+                      .map(pid => ({ def: ITEMS.find(x => x.id === pid), qty: countItem(pid) }))
+                      .filter(x => x.def && x.qty > 0) as { def: Item; qty: number }[];
+                    return (
+                      <div className={`p-3.5 lg:p-5 border border-rose-400/45 bg-gradient-to-b from-rose-950/25 to-[#0a0a14] rounded-2xl space-y-3.5 transition-shadow ${fxClass}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <Sword size={15} className="text-rose-400" />
+                            <span className="text-sm font-bold text-rose-200">
+                              {activeBattle.isTower
+                                ? tr(lang, `妖塔第 ${activeBattle.towerFloor || 1} 层 · `, `Tower F${activeBattle.towerFloor || 1} · `)
+                                : activeBattle.isBoss
+                                ? tr(lang, '首领鏖战 · ', 'BOSS · ')
+                                : tr(lang, '秘境交战 · ', 'Battle · ')}
+                              {enemyDisplayName}
+                            </span>
+                            <span className="text-xs font-sans text-zinc-400 tabular-nums">
+                              {tr(lang, `第 ${activeBattle.round} 回合`, `Round ${activeBattle.round}`)}
+                            </span>
+                            {activeBattle.shieldTurns > 0 && (
+                              <span className="text-[11px] font-sans text-cyan-300">
+                                · {tr(lang, `金钟盾 ${activeBattle.shieldTurns} 回合`, `Shield ${activeBattle.shieldTurns}t`)}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5 font-sans">
+                            <button
+                              type="button"
+                              onClick={() => setAutoBattle(prev => !prev)}
+                              className={`h-7 px-3 rounded-lg border text-xs cursor-pointer transition-colors flex items-center gap-1 ${
+                                autoBattle
+                                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                                  : 'border-white/[0.1] text-zinc-400 hover:text-zinc-200 hover:border-amber-400/35'
+                              }`}
+                            >
+                              <RefreshCw size={11} className={autoBattle ? 'animate-spin' : ''} />
+                              <span>{autoBattle ? tr(lang, '自动中', 'Auto ON') : tr(lang, '自动', 'Auto')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={fleeBattle}
+                              className="h-7 px-3 rounded-lg border border-white/[0.1] hover:border-rose-400/40 text-xs text-zinc-400 hover:text-rose-300 cursor-pointer"
+                            >
+                              {tr(lang, '遁逃', 'Flee')}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* HP / SP Bars */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-sans">
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between text-xs tabular-nums">
+                              <span className="text-emerald-300">{tr(lang, '本尊气血 / 灵力', 'You · HP / SP')}</span>
+                              <span className="text-zinc-300">{S.hp}/{maxHp} · {S.sp}/{maxSp}</span>
+                            </div>
+                            <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+                              <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-200" style={{ width: `${playerHpPct}%` }} />
+                            </div>
+                            <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                              <div className="h-full bg-gradient-to-r from-sky-500 to-indigo-400 transition-all duration-200" style={{ width: `${playerSpPct}%` }} />
+                            </div>
+                          </div>
+                          <div className="space-y-1.5">
+                            <div className="flex justify-between text-xs tabular-nums">
+                              <span className="text-rose-300">{enemyDisplayName}</span>
+                              <span className="text-zinc-300">{activeBattle.hp}/{activeBattle.maxHp}</span>
+                            </div>
+                            <div className="h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
+                              <div
+                                className="h-full bg-gradient-to-r from-rose-600 to-orange-400 transition-all duration-200"
+                                style={{ width: `${Math.max(0, Math.min(100, (activeBattle.hp / Math.max(1, activeBattle.maxHp)) * 100))}%` }}
+                              />
+                            </div>
+                            <div className="text-[11px] text-zinc-500 tabular-nums">
+                              {tr(lang, `攻 ${activeBattle.atk} · 防 ${activeBattle.def} · 奖励 ${activeBattle.stoneReward}石 / ${activeBattle.cultReward}修为`, `ATK ${activeBattle.atk} · DEF ${activeBattle.def} · ${activeBattle.stoneReward}S / ${activeBattle.cultReward} Cult`)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Combat Action Grid (Basic Attack + 8 Skills) */}
+                        <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-1.5 font-sans">
+                          <button
+                            type="button"
+                            onClick={() => performBattleAction('basic')}
+                            className="p-2 rounded-xl border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] text-left transition-colors cursor-pointer"
+                          >
+                            <div className="text-xs font-semibold text-zinc-100">{tr(lang, '普攻', 'Strike')}</div>
+                            <div className="text-[10px] text-sky-300 mt-0.5">+8 SP</div>
+                          </button>
+                          {SKILLS.map(sk => {
+                            const unlocked = S.realm >= sk.minRealm || S.skills.includes(sk.id);
+                            const cost = Math.max(1, Math.floor(sk.spCost * spCostMult));
+                            const canCast = unlocked && S.sp >= cost;
+                            const lv = S.skillLv?.[sk.id] || 1;
+                            const skName = lang === 'en' ? (SKILL_EN[sk.id]?.name || sk.name) : sk.name;
+                            return (
+                              <button
+                                key={sk.id}
+                                type="button"
+                                disabled={!canCast}
+                                onClick={() => performBattleAction(sk.id)}
+                                className={`p-2 rounded-xl border text-left transition-colors ${
+                                  canCast
+                                    ? 'border-purple-400/40 bg-purple-500/12 hover:bg-purple-500/22 cursor-pointer'
+                                    : unlocked
+                                      ? 'border-white/[0.06] bg-white/[0.02] opacity-50 cursor-not-allowed'
+                                      : 'border-dashed border-white/[0.05] opacity-35 cursor-not-allowed'
+                                }`}
+                                title={lang === 'en' ? (SKILL_EN[sk.id]?.desc || sk.desc) : sk.desc}
+                              >
+                                <div className="text-[11px] font-semibold text-zinc-100 truncate">
+                                  {skName}{unlocked ? ` · ${lv}` : ''}
+                                </div>
+                                <div className="text-[10px] text-zinc-400 mt-0.5 tabular-nums truncate">
+                                  {unlocked ? `${cost} SP` : realmLabel(lang, sk.minRealm, REALMS[sk.minRealm].name)}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* Mid-Battle Healing & Spirit Pills */}
+                        {availableBattlePills.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1 font-sans">
+                            <span className="text-[11px] text-zinc-500 mr-1">{tr(lang, '丹药:', 'Pills:')}</span>
+                            {availableBattlePills.map(({ def, qty }) => {
+                              const isHeal = def.effect === 'heal';
+                              const isFull = def.effect === 'fullHeal';
+                              return (
+                                <button
+                                  key={def.id}
+                                  type="button"
+                                  onClick={() => useBattlePill(def.id)}
+                                  className={`h-7 px-2.5 rounded-lg border text-[11px] cursor-pointer transition-colors tabular-nums ${
+                                    isFull
+                                      ? 'border-amber-400/45 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                                      : isHeal
+                                        ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
+                                        : 'border-sky-400/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20'
+                                  }`}
+                                  title={itemDesc(lang, def.id, def.desc)}
+                                >
+                                  {itemName(lang, def.id, def.name)} ×{qty}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {/* Battle Feed */}
+                        <div className="p-2.5 rounded-xl bg-black/35 border border-white/[0.05] space-y-1 text-xs font-sans max-h-24 overflow-y-auto">
+                          {activeBattle.battleLog.map((entry, idx) => (
+                            <div
+                              key={idx}
+                              className={
+                                entry.tone === 'player'
+                                  ? 'text-amber-200'
+                                  : entry.tone === 'enemy'
+                                    ? 'text-rose-300'
+                                    : entry.tone === 'heal'
+                                      ? 'text-emerald-300'
+                                      : entry.tone === 'gold'
+                                        ? 'text-yellow-300 font-medium'
+                                        : 'text-zinc-400'
+                              }
+                            >
+                              {entry.text}
+                            </div>
+                          ))}
+                        </div>
                       </div>
-                      <div className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
-                        第 {S.zoneFloor + 1} / {ZONES[S.curZone].floors} 层 · 每次消耗 15 神识体力
+                    );
+                  })()}
+
+                  {/* Adventure Sub-tabs: Secret Zones | Endless Demon Tower */}
+                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06] font-sans w-fit">
+                    <button
+                      type="button"
+                      onClick={() => setAdventureSubTab('zones')}
+                      className={`h-8 px-4 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                        adventureSubTab === 'zones'
+                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/35'
+                          : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                      }`}
+                    >
+                      {tr(lang, '秘境探索', 'Secret Zones')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAdventureSubTab('tower')}
+                      className={`h-8 px-4 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                        adventureSubTab === 'tower'
+                          ? 'bg-rose-500/20 text-rose-200 border border-rose-400/35'
+                          : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                      }`}
+                    >
+                      <Flame size={12} />
+                      <span>{tr(lang, '无尽妖塔', 'Demon Tower')}</span>
+                      <span className="text-[10px] opacity-80 tabular-nums">F{S.towerFloor || 1}</span>
+                    </button>
+                  </div>
+
+                  {adventureSubTab === 'tower' && (
+                    <TowerPanel
+                      lang={lang}
+                      state={S}
+                      onChallenge={startTowerBattle}
+                      hasActiveBattle={Boolean(activeBattle)}
+                    />
+                  )}
+
+                  {/* Active Zone Banner */}
+                  {adventureSubTab === 'zones' && S.curZone !== -1 && !activeBattle && (
+                    <div className="p-3.5 lg:p-5 border border-amber-400/40 bg-amber-500/[0.04] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 lg:gap-4">
+                      <div>
+                        <div className="text-sm font-bold text-amber-300">
+                          {tr(lang, '正在探索 · ', 'Exploring · ')}
+                          {lang === 'en' ? (ZONE_EN[S.curZone]?.name || ZONES[S.curZone].name) : ZONES[S.curZone].name}
+                        </div>
+                        <div className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
+                          {tr(
+                            lang,
+                            `第 ${S.zoneFloor + 1} / ${ZONES[S.curZone].floors} 层 · 每次消耗 15 神识体力`,
+                            `Floor ${S.zoneFloor + 1} / ${ZONES[S.curZone].floors} · Costs 15 Energy`
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 font-sans shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setAutoBattle(prev => !prev)}
+                          className={`h-9 lg:h-10 px-3 rounded-xl border text-xs cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                            autoBattle
+                              ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                              : 'border-white/[0.1] text-zinc-300 hover:border-amber-400/40'
+                          }`}
+                        >
+                          <RefreshCw size={12} className={autoBattle ? 'animate-spin' : ''} />
+                          <span>{autoBattle ? tr(lang, '自动连刷中', 'Auto ON') : tr(lang, '自动连刷', 'Auto')}</span>
+                        </button>
+                        <button
+                          onClick={cmdAdventure}
+                          className="h-9 lg:h-10 px-4 lg:px-5 rounded-xl border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs lg:text-[13px] font-semibold cursor-pointer whitespace-nowrap"
+                        >
+                          {tr(lang, '深入探索', 'Explore')}
+                        </button>
+                        <button
+                          onClick={() => {
+                            playSound('click', isMuted);
+                            setAutoBattle(false);
+                            setS(prev => ({ ...prev, curZone: -1, zoneFloor: 0 }));
+                            addLog(tr(lang, '撤回法旨，返回本源仙洞。', 'Left the zone and returned to your cave.'), 'system');
+                          }}
+                          className="h-9 lg:h-10 px-3.5 lg:px-4 rounded-xl border border-white/[0.08] hover:border-rose-400/40 text-zinc-400 hover:text-rose-300 text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
+                        >
+                          {tr(lang, '撤离', 'Leave')}
+                        </button>
                       </div>
                     </div>
-                    <div className="flex items-center gap-2.5 font-sans shrink-0">
-                      <button
-                        onClick={cmdAdventure}
-                        className="h-9 lg:h-10 px-4 lg:px-5 rounded-xl border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs lg:text-[13px] font-semibold cursor-pointer whitespace-nowrap"
-                      >
-                        深入探索
-                      </button>
-                      <button
-                        onClick={() => {
-                          playSound('click', isMuted);
-                          setS(prev => ({ ...prev, curZone: -1, zoneFloor: 0 }));
-                          addLog('撤回法旨，返回本源仙洞。', 'system');
-                        }}
-                        className="h-9 lg:h-10 px-3.5 lg:px-4 rounded-xl border border-white/[0.08] hover:border-rose-400/40 text-zinc-400 hover:text-rose-300 text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
-                      >
-                        撤离
-                      </button>
+                  )}
+
+                  {/* Zone Cards */}
+                  {adventureSubTab === 'zones' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:gap-3.5">
+                    {ZONES.map((z, idx) => {
+                      const unlocked = S.realm >= z.minRealm;
+                      const active = S.curZone === idx;
+                      const zEn = ZONE_EN[idx];
+                      return (
+                        <button
+                          key={z.name}
+                          disabled={!unlocked || Boolean(activeBattle)}
+                          onClick={() => {
+                            if (!unlocked || activeBattle) return;
+                            playSound('click', isMuted);
+                            setS(prev => ({ ...prev, curZone: idx, zoneFloor: 0 }));
+                            addLog(tr(lang, `跨入古秘境【${z.name}】！`, `Entered [${zEn?.name || z.name}]!`), 'info');
+                          }}
+                          className={`p-3.5 lg:p-4 border rounded-2xl text-left flex items-center justify-between gap-3 transition-colors ${
+                            unlocked
+                              ? active
+                                ? 'border-amber-400/50 bg-amber-500/[0.06] text-amber-200 cursor-pointer'
+                                : 'border-white/[0.07] bg-[#0a0a14] hover:border-white/20 text-zinc-200 cursor-pointer'
+                              : 'border-dashed border-white/[0.05] opacity-40 text-zinc-500 cursor-not-allowed'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold">{lang === 'en' && zEn ? zEn.name : z.name}</p>
+                            <p className="text-xs text-zinc-500 font-sans mt-0.5 truncate">{lang === 'en' && zEn ? zEn.desc : z.desc}</p>
+                          </div>
+                          <span className="text-xs font-sans shrink-0 tabular-nums">
+                            {unlocked ? (active ? tr(lang, '探索中', 'Active') : `${z.floors}${tr(lang, '层 · 进入', 'F · Enter')}`) : `${tr(lang, '需 ', 'Req ')}${realmLabel(lang, z.minRealm, REALMS[z.minRealm].name)}`}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  )}
+
+                  {/* Combat Skills Codex & Upgrades */}
+                  <div className="p-3.5 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs lg:text-[13px] font-bold text-[#c4b0ff] flex items-center gap-1.5 tracking-wider">
+                        <Zap size={13} className="text-[#a88aff]" />
+                        <span>{tr(lang, '斗法功法 · 升级研习', 'Combat Skills')}</span>
+                      </h4>
+                      <span className="text-[11px] font-sans text-zinc-500 tabular-nums">
+                        {tr(lang, '灵石', 'Stones')}: {S.stones}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 font-sans">
+                      {SKILLS.map(sk => {
+                        const unlocked = S.realm >= sk.minRealm || S.skills.includes(sk.id);
+                        const lv = S.skillLv?.[sk.id] || 1;
+                        const upCost = lv * (220 + sk.minRealm * 70);
+                        const skEn = SKILL_EN[sk.id];
+                        return (
+                          <div
+                            key={sk.id}
+                            className={`p-2.5 rounded-xl border flex flex-col justify-between gap-2 ${
+                              unlocked ? 'border-white/[0.07] bg-white/[0.02]' : 'border-dashed border-white/[0.05] opacity-45'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center justify-between gap-1">
+                                <span className="text-xs font-semibold text-zinc-200 truncate">
+                                  {lang === 'en' && skEn ? skEn.name : sk.name}
+                                </span>
+                                <span className="text-[10px] text-purple-300 shrink-0 tabular-nums">
+                                  {unlocked ? `Lv.${lv}` : tr(lang, '未悟', 'Lock')}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-zinc-500 mt-0.5 truncate">
+                                {lang === 'en' && skEn ? skEn.desc : sk.desc} · {sk.spCost} SP
+                              </p>
+                            </div>
+                            {unlocked ? (
+                              <button
+                                type="button"
+                                disabled={lv >= sk.maxLevel || S.stones < upCost}
+                                onClick={() => upgradeSkill(sk.id)}
+                                className={`h-7 rounded-lg text-[10px] border transition-colors cursor-pointer tabular-nums ${
+                                  lv >= sk.maxLevel
+                                    ? 'border-emerald-400/25 text-emerald-300/75 cursor-default'
+                                    : S.stones >= upCost
+                                      ? 'border-purple-400/40 bg-purple-500/12 text-purple-200 hover:bg-purple-500/22'
+                                      : 'border-white/[0.06] text-zinc-500 cursor-not-allowed'
+                                }`}
+                              >
+                                {lv >= sk.maxLevel ? tr(lang, '已圆满', 'MAX') : `${tr(lang, '参悟', 'Up')} (${upCost})`}
+                              </button>
+                            ) : (
+                              <span className="text-[10px] text-zinc-600 text-center py-1">
+                                {tr(lang, `需 ${REALMS[sk.minRealm].name}`, `Req ${REALMS[sk.minRealm].name}`)}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 lg:gap-3.5">
-                  {ZONES.map((z, idx) => {
-                    const unlocked = S.realm >= z.minRealm;
-                    const active = S.curZone === idx;
-                    return (
-                      <button
-                        key={z.name}
-                        disabled={!unlocked}
-                        onClick={() => {
-                          if (!unlocked) return;
-                          playSound('click', isMuted);
-                          setS(prev => ({ ...prev, curZone: idx, zoneFloor: 0 }));
-                          addLog(`跨入古秘境【${z.name}】！`, 'info');
-                        }}
-                        className={`p-3.5 lg:p-5 border rounded-2xl text-left flex items-center justify-between gap-3 transition-colors ${
-                          unlocked
-                            ? active
-                              ? 'border-amber-400/50 bg-amber-500/[0.06] text-amber-200 cursor-pointer'
-                              : 'border-white/[0.07] bg-[#0a0a14] hover:border-white/20 text-zinc-200 cursor-pointer'
-                            : 'border-dashed border-white/[0.05] opacity-40 text-zinc-500 cursor-not-allowed'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold">{z.name}</p>
-                          <p className="text-xs text-zinc-500 font-sans mt-0.5 lg:mt-1 truncate">{z.desc}</p>
-                        </div>
-                        <span className="text-xs font-sans shrink-0 tabular-nums">
-                          {unlocked ? (active ? '探索中' : `${z.floors}层 · 进入`) : `需 ${REALMS[z.minRealm].name}`}
-                        </span>
-                      </button>
-                    );
-                  })}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* 5. DAO HEART VIEW */}
             {activeTab === 'dao' && (() => {
@@ -4031,9 +5396,10 @@ export default function App() {
                   <div className={`${daoMobileSub === 'heart' ? 'block' : 'hidden'} lg:block space-y-3 lg:space-y-4`}>
                     <div className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-wrap justify-between items-center gap-2.5 lg:gap-3">
                       <div className="min-w-0">
-                        <h4 className="text-sm font-bold text-pink-300 tracking-wider">道心凝练</h4>
+                        <h4 className="text-sm font-bold text-pink-300 tracking-wider">{tr(lang, '道心凝练', 'Dao Heart')}</h4>
                         <p className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
-                          悟道感悟 {S.daoComprehend} · 当前道心：{S.daoHeart ? DAO_HEART.find(x => x.id === S.daoHeart)?.name : '未定心'}
+                          {tr(lang, `悟道感悟 ${S.daoComprehend} · 当前道心：`, `Insights ${S.daoComprehend} · Heart: `)}
+                          {S.daoHeart ? (lang === 'en' ? (DAO_HEART_EN[S.daoHeart]?.name || DAO_HEART.find(x => x.id === S.daoHeart)?.name) : DAO_HEART.find(x => x.id === S.daoHeart)?.name) : tr(lang, '未定心', 'Unset')}
                         </p>
                       </div>
                       {!S.daoHeart && (
@@ -4041,7 +5407,7 @@ export default function App() {
                           onClick={cmdDaoMeditate}
                           className="h-8 lg:h-9 px-3.5 lg:px-4 rounded-xl border border-pink-400/35 bg-pink-500/10 hover:bg-pink-500/20 text-pink-200 text-xs lg:text-[13px] font-sans cursor-pointer whitespace-nowrap"
                         >
-                          静坐悟道
+                          {tr(lang, '静坐悟道', 'Comprehend')}
                         </button>
                       )}
                     </div>
@@ -4049,6 +5415,7 @@ export default function App() {
                     <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 lg:gap-3">
                       {DAO_HEART.map(dh => {
                         const active = S.daoHeart === dh.id;
+                        const dhEn = DAO_HEART_EN[dh.id];
                         return (
                           <button
                             key={dh.id}
@@ -4063,10 +5430,10 @@ export default function App() {
                             }`}
                           >
                             <div className="flex justify-between items-center gap-1">
-                              <span className="text-[13px] lg:text-sm font-bold truncate">{dh.name}</span>
-                              {active && <span className="text-[11px] lg:text-xs text-amber-300 font-sans shrink-0">已定</span>}
+                              <span className="text-[13px] lg:text-sm font-bold truncate">{lang === 'en' && dhEn ? dhEn.name : dh.name}</span>
+                              {active && <span className="text-[11px] lg:text-xs text-amber-300 font-sans shrink-0">{tr(lang, '已定', 'Set')}</span>}
                             </div>
-                            <p className="text-[11px] lg:text-xs text-zinc-500 font-sans mt-1 lg:mt-1.5 leading-snug lg:leading-relaxed line-clamp-2 lg:line-clamp-none">{dh.desc}</p>
+                            <p className="text-[11px] lg:text-xs text-zinc-500 font-sans mt-1 lg:mt-1.5 leading-snug lg:leading-relaxed line-clamp-2 lg:line-clamp-none">{lang === 'en' && dhEn ? dhEn.desc : dh.desc}</p>
                           </button>
                         );
                       })}
@@ -4076,18 +5443,18 @@ export default function App() {
                   {/* Spirit Items Section */}
                   <div className={`${daoMobileSub === 'spirit' ? 'block' : 'hidden'} lg:block lg:pt-4 lg:border-t lg:border-white/[0.06] space-y-3 lg:space-y-3.5`}>
                     <div className="flex justify-between items-center gap-2">
-                      <h4 className="text-sm font-semibold text-emerald-300 tracking-wider">天地灵宝</h4>
+                      <h4 className="text-sm font-semibold text-emerald-300 tracking-wider">{tr(lang, '天地灵宝', 'Spirit Treasures')}</h4>
                       <button
                         onClick={harvestSpiritDew}
                         className="h-9 px-3.5 lg:px-4 rounded-xl border border-emerald-400/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 text-xs lg:text-[13px] font-sans cursor-pointer whitespace-nowrap"
                       >
-                        十里寻露 (15 体力)
+                        {tr(lang, '十里寻露 (15 体力)', 'Gather Dew (15 E)')}
                       </button>
                     </div>
 
                     {S.spiritItems.length === 0 ? (
                       <div className="py-5 px-5 rounded-2xl border border-dashed border-white/[0.08] text-center text-[13px] text-zinc-500 font-sans">
-                        暂无天材地宝，点击“十里寻露”外出搜寻。
+                        {tr(lang, '暂无天材地宝，点击“十里寻露”外出搜寻。', 'No spirit treasures yet. Click Gather Dew to search.')}
                       </div>
                     ) : (
                       <>
@@ -4095,18 +5462,19 @@ export default function App() {
                           {S.spiritItems.map((si, idx) => {
                             const itemDef = SPIRIT_ITEMS.find(x => x.id === si.id);
                             if (!itemDef) return null;
+                            const siEn = SPIRIT_ITEM_EN[si.id];
                             const inMobileSpiritPage = idx >= safeSpiritPage * spiritPageSize && idx < (safeSpiritPage + 1) * spiritPageSize;
                             return (
                               <div key={idx} className={`${inMobileSpiritPage ? 'flex' : 'hidden lg:flex'} p-3.5 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] justify-between items-center gap-3`}>
                                 <div className="min-w-0">
-                                  <p className="text-sm font-bold text-zinc-200 truncate">{itemDef.name} ×{si.qty}</p>
-                                  <p className="text-xs text-zinc-500 font-sans truncate mt-0.5">{itemDef.desc}</p>
+                                  <p className="text-sm font-bold text-zinc-200 truncate">{lang === 'en' && siEn ? siEn.name : itemDef.name} ×{si.qty}</p>
+                                  <p className="text-xs text-zinc-500 font-sans truncate mt-0.5">{lang === 'en' && siEn ? siEn.desc : itemDef.desc}</p>
                                 </div>
                                 <button
                                   onClick={() => refineSpiritItem(si.id, idx)}
                                   className="h-9 px-3.5 rounded-xl border border-emerald-400/30 text-emerald-300 hover:bg-emerald-500/10 text-xs lg:text-[13px] font-sans shrink-0 cursor-pointer whitespace-nowrap"
                                 >
-                                  炼化
+                                  {tr(lang, '炼化', 'Refine')}
                                 </button>
                               </div>
                             );
@@ -4148,49 +5516,98 @@ export default function App() {
               const achievePageSize = 5;
               const totalAchievePages = Math.max(1, Math.ceil(ACHIEVEMENTS.length / achievePageSize));
               const safeAchievePage = Math.min(achievePage, totalAchievePages - 1);
+              const claimed = S.claimedAchievements || [];
+              const isAchDone = (id: string) => {
+                if (S.achieved.includes(id)) return true;
+                if (id === 'first_break' && S.realm >= 1) return true;
+                if (id === 'foundation' && S.realm >= 6) return true;
+                if (id === 'golden' && S.realm >= 10) return true;
+                if (id === 'battle_10' && S.battleWins >= 10) return true;
+                if (id === 'battle_50' && S.battleWins >= 50) return true;
+                if (id === 'rich' && S.stones >= 3000) return true;
+                if (id === 'sect_join' && S.sect !== null) return true;
+                if (id === 'sect_rank' && S.sectRank >= 2) return true;
+                if (id === 'alchemy_10' && S.totalAlchemy >= 10) return true;
+                if (id === 'alchemy_50' && S.totalAlchemy >= 50) return true;
+                if (id === 'artifact_5' && (S.totalForged || 0) >= 5) return true;
+                if (id === 'artifact_20' && (S.totalForged || 0) >= 20) return true;
+                if (id === 'zone_master' && S.zonesCleared >= 4) return true;
+                if (id === 'explorer' && S.zonesCleared >= 1) return true;
+                if (id === 'dao_init' && S.daoComprehend >= 3) return true;
+                if (id === 'seclude_10' && S.totalSeclude >= 10) return true;
+                if (id === 'legendary' && S.realm >= 16) return true;
+                if (id === 'immortal' && S.realm >= 21) return true;
+                return false;
+              };
+              const claimable = ACHIEVEMENTS.filter(a => isAchDone(a.id) && !claimed.includes(a.id)).map(a => ({
+                id: a.id,
+                reward: a.reward,
+              }));
+              const claimableTotal = claimable.reduce((s, x) => s + x.reward, 0);
+
               return (
                 <div className="max-w-5xl w-full mx-auto space-y-3 lg:space-y-4">
+                  <div className="p-3 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-wrap items-center justify-between gap-2 font-sans">
+                    <div className="text-xs text-zinc-400 tabular-nums">
+                      {tr(lang, `已达成 ${ACHIEVEMENTS.filter(a => isAchDone(a.id)).length}/${ACHIEVEMENTS.length} · 已领取 ${claimed.length}`, `Unlocked ${ACHIEVEMENTS.filter(a => isAchDone(a.id)).length}/${ACHIEVEMENTS.length} · Claimed ${claimed.length}`)}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={claimable.length === 0}
+                      onClick={() => claimAllAchievements(claimable)}
+                      className={`h-8 px-3.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors tabular-nums ${
+                        claimable.length > 0
+                          ? 'border-amber-400/55 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                          : 'border-white/[0.06] text-zinc-600 cursor-not-allowed'
+                      }`}
+                    >
+                      {claimable.length > 0
+                        ? tr(lang, `一键领取 (${claimable.length}项 · +${claimableTotal})`, `Claim All (${claimable.length} · +${claimableTotal})`)
+                        : tr(lang, '暂无可领奖励', 'Nothing to claim')}
+                    </button>
+                  </div>
+
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 lg:gap-3">
                     {ACHIEVEMENTS.map((ach, idx) => {
-                      let done = S.achieved.includes(ach.id);
-                      if (!done) {
-                        if (ach.id === 'first_break' && S.realm >= 1) done = true;
-                        if (ach.id === 'foundation' && S.realm >= 6) done = true;
-                        if (ach.id === 'golden' && S.realm >= 10) done = true;
-                        if (ach.id === 'battle_10' && S.battleWins >= 10) done = true;
-                        if (ach.id === 'battle_50' && S.battleWins >= 50) done = true;
-                        if (ach.id === 'rich' && S.stones >= 3000) done = true;
-                        if (ach.id === 'sect_join' && S.sect !== null) done = true;
-                        if (ach.id === 'sect_rank' && S.sectRank >= 2) done = true;
-                        if (ach.id === 'alchemy_10' && S.totalAlchemy >= 10) done = true;
-                        if (ach.id === 'alchemy_50' && S.totalAlchemy >= 50) done = true;
-                        if (ach.id === 'artifact_5' && (S.totalForged || 0) >= 5) done = true;
-                        if (ach.id === 'artifact_20' && (S.totalForged || 0) >= 20) done = true;
-                        if (ach.id === 'zone_master' && S.zonesCleared >= 4) done = true;
-                        if (ach.id === 'explorer' && S.zonesCleared >= 1) done = true;
-                        if (ach.id === 'dao_init' && S.daoComprehend >= 3) done = true;
-                        if (ach.id === 'seclude_10' && S.totalSeclude >= 10) done = true;
-                        if (ach.id === 'legendary' && S.realm >= 16) done = true;
-                        if (ach.id === 'immortal' && S.realm >= 21) done = true;
-                      }
+                      const done = isAchDone(ach.id);
+                      const isClaimed = claimed.includes(ach.id);
                       const inMobilePage = idx >= safeAchievePage * achievePageSize && idx < (safeAchievePage + 1) * achievePageSize;
+                      const achEn = ACHIEVEMENT_EN[ach.id];
 
                       return (
                         <div key={ach.id} className={`${inMobilePage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border rounded-2xl items-center justify-between gap-3 ${
                           done
-                            ? 'border-amber-400/35 bg-amber-500/[0.04] text-amber-100'
+                            ? isClaimed
+                              ? 'border-emerald-400/25 bg-emerald-500/[0.03] text-zinc-200'
+                              : 'border-amber-400/45 bg-amber-500/[0.06] text-amber-100'
                             : 'border-white/[0.05] opacity-45 text-zinc-500'
                         }`}>
                           <div className="flex items-center gap-3 lg:gap-3.5 min-w-0">
                             <span className="text-lg lg:text-xl shrink-0">{ach.icon}</span>
                             <div className="min-w-0">
-                              <p className="text-[13px] lg:text-sm font-bold truncate">{ach.name}</p>
-                              <p className="text-[11px] lg:text-xs font-sans mt-0.5 truncate">{ach.desc}</p>
+                              <p className="text-[13px] lg:text-sm font-bold truncate">{lang === 'en' && achEn ? achEn.name : ach.name}</p>
+                              <p className="text-[11px] lg:text-xs font-sans mt-0.5 truncate">{lang === 'en' && achEn ? achEn.desc : ach.desc}</p>
                             </div>
                           </div>
-                          <span className="text-xs font-sans shrink-0">
-                            {done ? '已达成' : '未解锁'}
-                          </span>
+                          {done ? (
+                            isClaimed ? (
+                              <span className="text-[11px] text-emerald-300/80 font-sans shrink-0 tabular-nums">
+                                {tr(lang, '已领取', 'Claimed')}
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => claimAchievement(ach.id, ach.reward)}
+                                className="h-7 px-3 rounded-lg border border-amber-400/55 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-sans font-medium shrink-0 cursor-pointer tabular-nums"
+                              >
+                                {tr(lang, `领取 +${ach.reward}`, `Claim +${ach.reward}`)}
+                              </button>
+                            )
+                          ) : (
+                            <span className="text-[11px] font-sans shrink-0 tabular-nums text-zinc-500">
+                              +{ach.reward}
+                            </span>
+                          )}
                         </div>
                       );
                     })}
@@ -4205,7 +5622,7 @@ export default function App() {
                         className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
                       >
                         <ChevronLeft size={14} />
-                        <span>上一页</span>
+                        <span>{tr(lang, '上一页', 'Prev')}</span>
                       </button>
                       <span className="text-zinc-500 tabular-nums">{safeAchievePage + 1} / {totalAchievePages}</span>
                       <button
@@ -4214,7 +5631,7 @@ export default function App() {
                         onClick={() => setAchievePage(p => Math.min(totalAchievePages - 1, p + 1))}
                         className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
                       >
-                        <span>下一页</span>
+                        <span>{tr(lang, '下一页', 'Next')}</span>
                         <ChevronRight size={14} />
                       </button>
                     </div>
@@ -4251,7 +5668,7 @@ export default function App() {
                       }`}
                     >
                       <Feather size={14} />
-                      <span>御兽灵宠</span>
+                      <span>{tr(lang, '御兽灵宠', 'Spirit Pets')}</span>
                     </button>
                   </div>
 
@@ -4262,6 +5679,7 @@ export default function App() {
                         {relList.map((comp, idx) => {
                           const selected = idx === safeCompIdx;
                           const isAcc = S.activeCompanion === comp.id;
+                          const rEn = RELATION_EN[comp.id];
                           return (
                             <button
                               key={comp.id}
@@ -4276,7 +5694,7 @@ export default function App() {
                               }`}
                             >
                               <span>{comp.avatar}</span>
-                              <span className="truncate">{comp.name.slice(0, 3)}</span>
+                              <span className="truncate">{lang === 'en' && rEn ? rEn.name.split(' ')[0] : comp.name.slice(0, 3)}</span>
                             </button>
                           );
                         })}
@@ -4285,6 +5703,7 @@ export default function App() {
                       {relList.map((comp, idx) => {
                         const isAccompanying = S.activeCompanion === comp.id;
                         const visibleOnMobile = idx === safeCompIdx;
+                        const rEn = RELATION_EN[comp.id];
                         return (
                           <div key={comp.id} className={`${visibleOnMobile ? 'flex' : 'hidden lg:flex'} p-4 lg:p-5 border rounded-2xl flex-col md:flex-row gap-3.5 lg:gap-4 justify-between ${
                             isAccompanying
@@ -4299,11 +5718,13 @@ export default function App() {
                               </div>
                               <div className="space-y-1.5 lg:space-y-2 flex-1 min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <h4 className="text-sm font-bold text-zinc-100">{comp.name}</h4>
-                                  <span className="text-xs text-zinc-500 font-sans">· {comp.type} · 偏好 {comp.likes}</span>
+                                  <h4 className="text-sm font-bold text-zinc-100">{lang === 'en' && rEn ? rEn.name : comp.name}</h4>
+                                  <span className="text-xs text-zinc-500 font-sans">
+                                    · {lang === 'en' && rEn ? `${rEn.type} · Likes ${rEn.likes}` : `${comp.type} · 偏好 ${comp.likes}`}
+                                  </span>
                                 </div>
-                                <p className="text-xs text-zinc-400 font-sans leading-relaxed line-clamp-2 lg:line-clamp-none">{comp.desc}</p>
-                                <div className="text-xs text-[#c4b0ff] font-sans">羁绊：{comp.bonusDesc}</div>
+                                <p className="text-xs text-zinc-400 font-sans leading-relaxed line-clamp-2 lg:line-clamp-none">{lang === 'en' && COMPANION_DESC_EN[comp.id] ? COMPANION_DESC_EN[comp.id].desc : comp.desc}</p>
+                                <div className="text-xs text-[#c4b0ff] font-sans">{tr(lang, '羁绊：', 'Bond: ')}{lang === 'en' && COMPANION_DESC_EN[comp.id] ? COMPANION_DESC_EN[comp.id].bonusDesc : comp.bonusDesc}</div>
                                 <div className="flex items-center gap-2.5 pt-0.5 lg:pt-1 max-w-sm font-sans">
                                   <div className="flex-1 h-2 bg-white/[0.05] rounded-full overflow-hidden">
                                     <div
@@ -4370,23 +5791,31 @@ export default function App() {
                           </div>
                           <div>
                             <div className="text-[13px] lg:text-sm font-bold text-purple-200">
-                              {activePetType ? `出战灵宠 · ${activePetType.name}` : '未派遣出战灵宠'}
+                              {activePetType
+                                ? tr(lang, `出战灵宠 · ${activePetType.name}`, `Active Pet · ${PET_EN[activePetType.id]?.name || activePetType.name}`)
+                                : tr(lang, '未派遣出战灵宠', 'No active spirit pet')}
                             </div>
                             <div className="text-[11px] lg:text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 truncate">
-                              {activePetType ? activePetType.desc : '契约并出战灵宠后可获得属性增益'}
+                              {activePetType
+                                ? (lang === 'en' ? (PET_EN[activePetType.id]?.desc || activePetType.desc) : activePetType.desc)
+                                : tr(lang, '契约并出战灵宠后可获得属性增益', 'Summon and deploy a spirit pet for passive bonuses.')}
                             </div>
                           </div>
                         </div>
                         <div className="text-[11px] lg:text-xs text-zinc-400 font-sans tabular-nums shrink-0">
-                          灵兽丹 ×{countItem('pet_food')} · 天灵丹 ×{countItem('pet_food_adv')} · 神兽仙粮 ×{countItem('pet_food_myth')}
+                          {tr(lang, `灵兽丹 ×${countItem('pet_food')} · 天灵丹 ×${countItem('pet_food_adv')} · 神兽仙粮 ×${countItem('pet_food_myth')}`, `Beast ×${countItem('pet_food')} · Sky ×${countItem('pet_food_adv')} · Myth ×${countItem('pet_food_myth')}`)}
                         </div>
                       </div>
 
                       {/* Mobile 6-Pet Selector Grid */}
                       <div className="lg:hidden grid grid-cols-3 gap-1.5 font-sans">
                         {PET_TYPES.map((pt, idx) => {
+                          const evoDef = PET_EVOLUTIONS.find(e => e.id === pt.id);
+                          const ownedEvo = evoDef ? S.pets?.find(p => p.id === evoDef.next) : undefined;
+                          const displayId = ownedEvo ? evoDef!.next : pt.id;
+                          const displayMeta = resolvePetMeta(displayId) || pt;
                           const selected = idx === safePetIdx;
-                          const isActive = S.activePet === pt.id;
+                          const isActive = S.activePet === displayId;
                           return (
                             <button
                               key={pt.id}
@@ -4400,8 +5829,8 @@ export default function App() {
                                     : 'border-white/[0.07] bg-white/[0.02] text-zinc-400'
                               }`}
                             >
-                              <span>{pt.icon}</span>
-                              <span className="truncate">{pt.name}</span>
+                              <span>{displayMeta.icon}</span>
+                              <span className="truncate">{lang === 'en' ? (PET_EN[displayId]?.name || displayMeta.name) : displayMeta.name}</span>
                             </button>
                           );
                         })}
@@ -4410,15 +5839,33 @@ export default function App() {
                       {/* Pet Cards Grid */}
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                         {PET_TYPES.map((pt, idx) => {
-                          const owned = S.pets?.find(p => p.id === pt.id);
-                          const isActive = S.activePet === pt.id;
+                          const evoDef = PET_EVOLUTIONS.find(e => e.id === pt.id);
+                          const ownedEvo = evoDef ? S.pets?.find(p => p.id === evoDef.next) : undefined;
+                          const ownedBase = S.pets?.find(p => p.id === pt.id);
+                          const owned = ownedEvo || ownedBase;
+                          const displayId = ownedEvo ? evoDef!.next : pt.id;
+                          const displayMeta = resolvePetMeta(displayId) || pt;
+                          const isActive = S.activePet === displayId;
                           const totalPetFood = countItem('pet_food') + countItem('pet_food_adv') + countItem('pet_food_myth');
                           const hasFood = totalPetFood > 0;
                           const currentLv = owned ? owned.lv : 1;
                           const maxExp = currentLv * 60;
                           const lvMult = 1 + (currentLv - 1) * 0.12;
-                          const currentBonusPercent = (pt.val * lvMult * 100).toFixed(0);
+                          const currentBonusPercent = (displayMeta.val * lvMult * 100).toFixed(0);
                           const visibleOnMobile = idx === safePetIdx;
+                          const canEvolve = Boolean(ownedBase && evoDef && ownedBase.lv >= evoDef.reqLv && S.stones >= evoDef.cost);
+                          const bonusText =
+                            displayMeta.bonus === 'atkPct'
+                              ? tr(lang, `太初攻击 +${currentBonusPercent}%`, `ATK +${currentBonusPercent}%`)
+                              : displayMeta.bonus === 'defPct'
+                                ? tr(lang, `九玄防御 +${currentBonusPercent}%`, `DEF +${currentBonusPercent}%`)
+                                : displayMeta.bonus === 'spRegen'
+                                  ? tr(lang, `灵力恢复 +${currentBonusPercent}%`, `SP Regen +${currentBonusPercent}%`)
+                                  : displayMeta.bonus === 'dodge'
+                                    ? tr(lang, `闪避概率 +${currentBonusPercent}%`, `Dodge +${currentBonusPercent}%`)
+                                    : displayMeta.bonus === 'fireDmgPet'
+                                      ? tr(lang, `火元伤害 +${currentBonusPercent}%`, `Fire DMG +${currentBonusPercent}%`)
+                                      : tr(lang, `全维属性 +${currentBonusPercent}%`, `All Stats +${currentBonusPercent}%`);
 
                           return (
                             <div
@@ -4426,37 +5873,39 @@ export default function App() {
                               className={`${visibleOnMobile ? 'flex' : 'hidden lg:flex'} p-4 lg:p-5 border rounded-2xl flex-col justify-between gap-3 lg:gap-3.5 ${
                                 isActive
                                   ? 'border-purple-400/50 bg-purple-500/[0.05]'
-                                  : 'border-white/[0.07] bg-[#0a0a14]'
+                                  : ownedEvo
+                                    ? 'border-amber-400/35 bg-amber-500/[0.03]'
+                                    : 'border-white/[0.07] bg-[#0a0a14]'
                               }`}
                             >
                               <div className="flex items-center gap-3.5">
                                 <div className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl border shrink-0 ${
                                   isActive ? 'bg-purple-500/15 border-purple-400' : owned ? 'bg-white/[0.03] border-white/15' : 'bg-white/[0.02] border-white/[0.05] opacity-45 grayscale'
                                 }`}>
-                                  {pt.icon}
+                                  {displayMeta.icon}
                                 </div>
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-sm font-bold text-zinc-100">{pt.name}</span>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-sm font-bold text-zinc-100">
+                                      {lang === 'en' ? (PET_EN[displayId]?.name || displayMeta.name) : displayMeta.name}
+                                    </span>
+                                    {ownedEvo && (
+                                      <span className="text-[10px] text-amber-300 font-sans">
+                                        {tr(lang, '✦ 进阶', '✦ Evolved')}
+                                      </span>
+                                    )}
                                     {owned && <span className="text-xs text-zinc-400 font-sans tabular-nums">Lv.{owned.lv}</span>}
-                                    {isActive && <span className="text-[11px] text-purple-300 font-sans">· 出战中</span>}
+                                    {isActive && <span className="text-[11px] text-purple-300 font-sans">· {tr(lang, '出战中', 'Active')}</span>}
                                   </div>
-                                  <p className="text-xs text-zinc-400 font-sans mt-1 truncate">
-                                    {pt.bonus === 'atkPct' ? `太初攻击 +${currentBonusPercent}%` :
-                                     pt.bonus === 'defPct' ? `九玄防御 +${currentBonusPercent}%` :
-                                     pt.bonus === 'spRegen' ? `灵力恢复 +${currentBonusPercent}%` :
-                                     pt.bonus === 'dodge' ? `闪避概率 +${currentBonusPercent}%` :
-                                     pt.bonus === 'fireDmgPet' ? `火元伤害 +${currentBonusPercent}%` :
-                                     `全维属性 +${currentBonusPercent}%`}
-                                  </p>
+                                  <p className="text-xs text-zinc-400 font-sans mt-1 truncate">{bonusText}</p>
                                 </div>
                               </div>
 
                               {owned && (
                                 <div className="space-y-1.5 font-sans">
                                   <div className="flex justify-between text-[11px] text-zinc-500 tabular-nums">
-                                    <span>修灵 {owned.exp}/{maxExp}</span>
-                                    <span>羁绊 {owned.affinity || 10}</span>
+                                    <span>{tr(lang, `修灵 ${owned.exp}/${maxExp}`, `EXP ${owned.exp}/${maxExp}`)}</span>
+                                    <span>{tr(lang, `羁绊 ${owned.affinity || 10}`, `Bond ${owned.affinity || 10}`)}</span>
                                   </div>
                                   <div className="h-2 bg-white/[0.05] rounded-full overflow-hidden">
                                     <div
@@ -4467,11 +5916,11 @@ export default function App() {
                                 </div>
                               )}
 
-                              <div className="flex items-center gap-2 font-sans">
+                              <div className="flex flex-wrap items-center gap-2 font-sans">
                                 {owned ? (
                                   <>
                                     <button
-                                      onClick={() => feedSelectedPet(pt.id)}
+                                      onClick={() => feedSelectedPet(displayId)}
                                       disabled={!hasFood}
                                       className={`h-9 px-3.5 rounded-xl border text-[13px] flex-1 cursor-pointer whitespace-nowrap ${
                                         hasFood
@@ -4479,25 +5928,43 @@ export default function App() {
                                           : 'border-white/[0.05] text-zinc-600 cursor-not-allowed'
                                       }`}
                                     >
-                                      喂丹 ({totalPetFood})
+                                      {tr(lang, `喂丹 (${totalPetFood})`, `Feed (${totalPetFood})`)}
                                     </button>
                                     <button
-                                      onClick={() => setCompanionActive(pt.id)}
+                                      onClick={() => setCompanionActive(displayId)}
                                       className={`h-9 px-4 rounded-xl border text-[13px] cursor-pointer whitespace-nowrap ${
                                         isActive
                                           ? 'border-rose-400/40 text-rose-300 bg-rose-500/10'
                                           : 'border-[#a88aff]/40 text-zinc-100 hover:bg-[#a88aff]/15'
                                       }`}
                                     >
-                                      {isActive ? '召回' : '出战'}
+                                      {isActive ? tr(lang, '召回', 'Recall') : tr(lang, '出战', 'Deploy')}
                                     </button>
+                                    {ownedBase && evoDef && (
+                                      <button
+                                        type="button"
+                                        onClick={() => evolvePet(pt.id)}
+                                        disabled={!canEvolve}
+                                        className={`h-8 w-full px-3 rounded-xl border text-xs cursor-pointer transition-colors tabular-nums ${
+                                          canEvolve
+                                            ? 'border-amber-400/55 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                                            : 'border-white/[0.06] text-zinc-500 cursor-not-allowed'
+                                        }`}
+                                      >
+                                        {tr(
+                                          lang,
+                                          `血脉进阶 → ${evoDef.name} (Lv.${evoDef.reqLv} · ${evoDef.cost}石)`,
+                                          `Evolve → ${PET_EN[evoDef.next]?.name || evoDef.name} (Lv.${evoDef.reqLv} · ${evoDef.cost})`
+                                        )}
+                                      </button>
+                                    )}
                                   </>
                                 ) : (
                                   <button
                                     onClick={() => buyPetCompanion(pt)}
                                     className="h-9 px-4 rounded-xl border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 text-[13px] w-full cursor-pointer whitespace-nowrap tabular-nums"
                                   >
-                                    契约召唤 · {pt.price} 灵石
+                                    {tr(lang, `契约召唤 · ${pt.price} 灵石`, `Summon · ${pt.price} Stones`)}
                                   </button>
                                 )}
                               </div>
@@ -4521,16 +5988,16 @@ export default function App() {
             {/* Compact Resource Strip */}
             <div className="p-3.5 rounded-2xl border border-white/[0.07] bg-[#0a0a14] grid grid-cols-3 gap-2 text-center font-sans">
               <div>
-                <div className="text-[11px] text-zinc-500">灵石储备</div>
+                <div className="text-[11px] text-zinc-500">{tr(lang, '灵石储备', 'Stones')}</div>
                 <div className="text-sm font-bold text-amber-300 tabular-nums mt-0.5">{S.stones}</div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">百草灵株</div>
+                <div className="text-[11px] text-zinc-500">{tr(lang, '百草灵株', 'Herbs')}</div>
                 <div className="text-sm font-bold text-emerald-300 tabular-nums mt-0.5">{countItem('herb')}</div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">乾坤收纳</div>
-                <div className="text-sm font-bold text-indigo-300 tabular-nums mt-0.5">{totalInvQty} 件</div>
+                <div className="text-[11px] text-zinc-500">{tr(lang, '乾坤收纳', 'Items')}</div>
+                <div className="text-sm font-bold text-indigo-300 tabular-nums mt-0.5">{totalInvQty}</div>
               </div>
             </div>
 
@@ -4543,11 +6010,11 @@ export default function App() {
               >
                 <div className="flex items-center justify-between">
                   <ShoppingBag size={20} className="text-indigo-300" />
-                  <span className="text-xs font-sans text-indigo-200/80 tabular-nums">{totalInvQty} 件</span>
+                  <span className="text-xs font-sans text-indigo-200/80 tabular-nums">{totalInvQty}</span>
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-indigo-100">乾坤袋</div>
-                  <div className="text-[11px] text-zinc-400 font-sans mt-0.5">丹药装备 · 秘籍灵材</div>
+                  <div className="text-sm font-bold text-indigo-100">{tr(lang, '乾坤袋', 'Inventory')}</div>
+                  <div className="text-[11px] text-zinc-400 font-sans mt-0.5">{tr(lang, '丹药装备 · 秘籍灵材', 'Pills · Gear · Materials')}</div>
                 </div>
               </button>
 
@@ -4558,11 +6025,11 @@ export default function App() {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-lg">🏮</span>
-                  <span className="text-xs font-sans text-amber-300 tabular-nums">{S.stones} 石</span>
+                  <span className="text-xs font-sans text-amber-300 tabular-nums">{S.stones}</span>
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-amber-100">万宝坊市</div>
-                  <div className="text-[11px] text-zinc-400 font-sans mt-0.5">珍宝奇药 · 神兵图纸</div>
+                  <div className="text-sm font-bold text-amber-100">{tr(lang, '万宝坊市', 'Market')}</div>
+                  <div className="text-[11px] text-zinc-400 font-sans mt-0.5">{tr(lang, '珍宝奇药 · 神兵图纸', 'Elixirs · Blueprints')}</div>
                 </div>
               </button>
 
@@ -4577,12 +6044,14 @@ export default function App() {
               >
                 <div className="flex items-center justify-between">
                   <span className="text-lg">☯</span>
-                  <span className="text-xs font-sans text-purple-200 tabular-nums">{S.activeFormations.length}/{FORMATIONS.length} 阵</span>
+                  <span className="text-xs font-sans text-purple-200 tabular-nums">{S.activeFormations.length}/{FORMATIONS.length}</span>
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-purple-100">守护阵盘</div>
+                  <div className="text-sm font-bold text-purple-100">{tr(lang, '守护阵盘', 'Arrays')}</div>
                   <div className="text-[11px] text-zinc-400 font-sans mt-0.5">
-                    {activeSynergies.length > 0 ? `已激活 ${activeSynergies.length} 组连携` : '布阵护道 · 激活连携'}
+                    {activeSynergies.length > 0
+                      ? tr(lang, `已激活 ${activeSynergies.length} 组连携`, `${activeSynergies.length} Synergy active`)
+                      : tr(lang, '布阵护道 · 激活连携', 'Activate array synergies')}
                   </div>
                 </div>
               </button>
@@ -4590,15 +6059,28 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => { playSound('click', isMuted); setActiveModal('cave'); }}
-                className="p-4 min-h-[110px] rounded-2xl border border-teal-400/30 bg-teal-500/[0.06] active:scale-[0.98] text-left flex flex-col justify-between cursor-pointer transition-transform"
+                className={`p-4 min-h-[110px] rounded-2xl border active:scale-[0.98] text-left flex flex-col justify-between cursor-pointer transition-transform ${
+                  gardenReady
+                    ? 'border-emerald-400/50 bg-emerald-500/10'
+                    : 'border-teal-400/30 bg-teal-500/[0.06]'
+                }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-lg">🏔️</span>
-                  <span className="text-xs font-sans text-teal-300 tabular-nums">+{((caveCurrent.cultBonus) * 100).toFixed(0)}% 灵脉</span>
+                  <div className="flex items-center gap-1.5">
+                    {gardenReady && (
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" title={tr(lang, '药园可收获', 'Herb Garden Ready')} />
+                    )}
+                    <span className="text-xs font-sans text-teal-300 tabular-nums">+{((caveCurrent.cultBonus) * 100).toFixed(0)}%</span>
+                  </div>
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-teal-100">洞府仙居</div>
-                  <div className="text-[11px] text-zinc-400 font-sans mt-0.5 truncate">{caveCurrent.name}</div>
+                  <div className="text-sm font-bold text-teal-100">{tr(lang, '洞府仙居', 'Cave Dwelling')}</div>
+                  <div className="text-xs text-zinc-300 font-sans mt-0.5 truncate">
+                    {gardenReady
+                      ? tr(lang, '灵草已成熟，点击收获', 'Herbs ready to harvest')
+                      : lang === 'en' ? (CAVE_EN[S.caveLv] || caveCurrent.name) : caveCurrent.name}
+                  </div>
                 </div>
               </button>
             </div>
@@ -4607,15 +6089,15 @@ export default function App() {
           {/* Bottom Summary Card */}
           <div className="p-3.5 rounded-2xl border border-white/[0.07] bg-[#0a0a14] font-sans space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-400">阵法连携</span>
+              <span className="text-zinc-400">{tr(lang, '阵法连携', 'Array Synergy')}</span>
               <span className="text-amber-300 font-medium truncate max-w-[65%]">
-                {activeSynergyNames.length > 0 ? activeSynergyNames.join(' · ') : '尚未激活连携'}
+                {activeSynergyNames.length > 0 ? activeSynergyNames.join(' · ') : tr(lang, '尚未激活连携', 'None active')}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-400">闭关状态</span>
-              <span className={S.seclusion?.active ? 'text-purple-300 font-medium' : 'text-zinc-500'}>
-                {S.seclusion?.active ? '闭关潜修中' : '当前空闲'}
+              <span className="text-zinc-400">{tr(lang, '闭关状态', 'Seclusion')}</span>
+              <span className={S.seclusion?.active ? 'text-purple-300 font-medium' : 'text-zinc-400'}>
+                {S.seclusion?.active ? tr(lang, '闭关潜修中', 'In Seclusion') : tr(lang, '当前空闲', 'Idle')}
               </span>
             </div>
           </div>
@@ -4625,37 +6107,75 @@ export default function App() {
         <aside className={`${
           mobilePane === 'log' ? 'flex flex-1 min-h-0' : 'hidden'
         } lg:flex lg:flex-none w-full lg:w-[340px] xl:w-[370px] shrink-0 lg:border-l border-white/[0.06] bg-[#080811]/70 flex-col min-h-0`}>
-          <div className="h-12 px-5 border-b border-white/[0.05] flex items-center justify-between shrink-0">
-            <span className="text-sm font-semibold text-zinc-300 tracking-wider flex items-center gap-2">
-              <Scroll size={15} className="text-[#a88aff]" />
-              <span>仙灵秘录</span>
-            </span>
-            <button
-              onClick={() => setLogs(logs.slice(-2))}
-              className="text-xs text-zinc-500 hover:text-zinc-300 font-sans cursor-pointer"
-            >
-              精简
-            </button>
+          <div className="px-4 py-3 border-b border-white/[0.06] space-y-2.5 shrink-0">
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold text-zinc-200 tracking-wider flex items-center gap-2">
+                <Scroll size={15} className="text-[#a88aff]" />
+                <span>{tr(lang, '仙灵秘录', 'Chronicle Log')}</span>
+              </span>
+              <button
+                onClick={() => setLogs(logs.slice(-2))}
+                className="text-xs text-zinc-400 hover:text-zinc-100 font-sans cursor-pointer px-2 py-1 rounded hover:bg-white/[0.05] transition-colors"
+              >
+                {tr(lang, '精简', 'Clear')}
+              </button>
+            </div>
+            <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] font-sans">
+              {([
+                { key: 'all', label: tr(lang, '全部', 'All') },
+                { key: 'combat', label: tr(lang, '战斗', 'Combat') },
+                { key: 'loot', label: tr(lang, '收获', 'Loot') },
+                { key: 'system', label: tr(lang, '系统', 'Sys') },
+              ] as const).map(f => (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setLogFilter(f.key)}
+                  className={`h-7 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
+                    logFilter === f.key
+                      ? 'bg-white/10 text-zinc-100 font-medium'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="flex-1 p-4 overflow-y-auto space-y-2.5 min-h-0 font-sans text-[13px] leading-relaxed">
-            {logs.map(log => {
-              let textCol = 'text-zinc-400';
-              if (log.type === 'title') textCol = 'text-[#d6c8ff] font-semibold border-b border-white/[0.06] pb-1.5';
-              else if (log.type === 'system') textCol = 'text-zinc-500';
-              else if (log.type === 'success') textCol = 'text-emerald-400';
-              else if (log.type === 'danger') textCol = 'text-rose-400';
-              else if (log.type === 'gold') textCol = 'text-amber-300 font-medium';
-              else if (log.type === 'combat') textCol = 'text-orange-300';
-              else if (log.type === 'dao') textCol = 'text-purple-300 font-medium';
-              else if (log.type === 'info') textCol = 'text-sky-300';
+            {(() => {
+              const filteredLogs = logs.filter(log => {
+                if (logFilter === 'all') return true;
+                if (logFilter === 'combat') return log.type === 'combat' || log.type === 'danger';
+                if (logFilter === 'loot') return log.type === 'gold' || log.type === 'success' || log.type === 'dao' || log.type === 'achieve';
+                return log.type === 'system' || log.type === 'info' || log.type === 'title';
+              });
+              if (filteredLogs.length === 0) {
+                return (
+                  <p className="text-xs text-zinc-400 text-center py-8">
+                    {tr(lang, '暂无此类记录', 'No entries in this category')}
+                  </p>
+                );
+              }
+              return filteredLogs.map(log => {
+                let textCol = 'text-zinc-300';
+                if (log.type === 'title') textCol = 'text-[#d6c8ff] font-semibold border-b border-white/[0.06] pb-1.5';
+                else if (log.type === 'system') textCol = 'text-zinc-400';
+                else if (log.type === 'success') textCol = 'text-emerald-400';
+                else if (log.type === 'danger') textCol = 'text-rose-400';
+                else if (log.type === 'gold') textCol = 'text-amber-300 font-medium';
+                else if (log.type === 'combat') textCol = 'text-orange-300';
+                else if (log.type === 'dao') textCol = 'text-purple-300 font-medium';
+                else if (log.type === 'info') textCol = 'text-sky-300';
 
-              return (
-                <div key={log.id} className={`${textCol} flex items-start gap-1.5`}>
-                  {log.type !== 'title' && <span className="text-zinc-600 select-none">·</span>}
-                  <span className="break-words">{log.text}</span>
-                </div>
-              );
-            })}
+                return (
+                  <div key={log.id} className={`${textCol} flex items-start gap-1.5`}>
+                    {log.type !== 'title' && <span className="text-zinc-500 select-none">·</span>}
+                    <span className="break-words">{log.text}</span>
+                  </div>
+                );
+              });
+            })()}
             <div ref={logEndRef} />
           </div>
         </aside>
@@ -4664,23 +6184,28 @@ export default function App() {
       {/* MOBILE PINNED BOTTOM NAVIGATION BAR (< lg) */}
       <nav className="lg:hidden h-14 shrink-0 border-t border-white/[0.08] bg-[#080810]/95 backdrop-blur-md grid grid-cols-4 items-center px-2 font-sans">
         {([
-          { key: 'play', label: '修行', Icon: Flame },
-          { key: 'status', label: '道体', Icon: User },
-          { key: 'treasure', label: '百宝', Icon: ShoppingBag },
-          { key: 'log', label: '秘录', Icon: Scroll },
-        ] as const).map(({ key, label, Icon }) => {
+          { key: 'play', label: tr(lang, '修行', 'Play'), Icon: Flame, alert: canAttemptBreakthrough || claimableAchCount > 0 },
+          { key: 'status', label: tr(lang, '道体', 'Stats'), Icon: User, alert: false },
+          { key: 'treasure', label: tr(lang, '百宝', 'Bag'), Icon: ShoppingBag, alert: gardenReady },
+          { key: 'log', label: tr(lang, '秘录', 'Log'), Icon: Scroll, alert: false },
+        ] as const).map(({ key, label, Icon, alert }) => {
           const active = mobilePane === key;
           return (
             <button
               key={key}
               type="button"
               onClick={() => { playSound('click', isMuted); setMobilePane(key); }}
-              className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-                active ? 'text-[#c4b0ff]' : 'text-zinc-500 hover:text-zinc-300'
+              className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
+                active ? 'text-[#c4b0ff]' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
-              <Icon size={18} className={active ? 'text-[#a88aff]' : ''} />
-              <span className="text-[11px] font-medium leading-none">{label}</span>
+              <span className="relative">
+                <Icon size={18} className={active ? 'text-[#a88aff]' : ''} />
+                {alert && (
+                  <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
+                )}
+              </span>
+              <span className="text-xs font-medium leading-none">{label}</span>
             </button>
           );
         })}
@@ -4690,20 +6215,30 @@ export default function App() {
 
       {/* 1. Breakthrough Modal */}
       {activeModal === 'breakthrough' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-          <div className="max-w-sm w-full p-6 border border-purple-500/30 bg-[#0b0b14] rounded-2xl text-center space-y-5 shadow-2xl">
-            <h3 className="text-base font-bold tracking-widest text-[#d6c8ff]">渡劫破境</h3>
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="max-w-sm w-full p-6 border border-purple-500/30 bg-[#0b0b14] rounded-2xl text-center space-y-5 shadow-2xl"
+          >
+            <h3 className="text-base font-bold tracking-widest text-[#d6c8ff]">
+              {tr(lang, '渡劫破境', 'Breakthrough')}
+            </h3>
             <div>
               <p className="text-sm font-semibold text-zinc-200">
-                {rCurrent.name} → {rNext?.name}
+                {realmLabel(lang, S.realm, rCurrent.name)} → {rNext ? realmLabel(lang, S.realm + 1, rNext.name) : ''}
               </p>
               <p className="text-sm text-emerald-400 font-sans font-bold mt-2.5 tabular-nums">
-                成功率：{btChancePct.toFixed(1)}%
+                {tr(lang, `成功率：${btChancePct.toFixed(1)}%`, `Success Chance: ${btChancePct.toFixed(1)}%`)}
               </p>
-              <p className="text-xs text-zinc-500 font-sans mt-1.5 tabular-nums">
-                基础 {(rNext!.baseChance * 100).toFixed(0)}% + 悟性 {(S.wit * 1.2).toFixed(1)}%
-                {S.btBoost > 0 ? ` + 丹药 ${Math.floor(S.btBoost * 100)}%` : ''}
-                {S.season === 3 ? ' + 秋序 3%' : ''}
+              <p className="text-xs text-zinc-400 font-sans mt-1.5 tabular-nums">
+                {tr(lang, '基础', 'Base')} {(rNext!.baseChance * 100).toFixed(0)}% + {tr(lang, '悟性', 'Wit')} {(S.wit * 1.2).toFixed(1)}%
+                {S.btBoost > 0 ? ` + ${tr(lang, '丹药', 'Pill')} ${Math.floor(S.btBoost * 100)}%` : ''}
+                {tribWeaponBonus.btBonus > 0 ? ` + ${tr(lang, '神兵', 'Relics')} ${Math.round(tribWeaponBonus.btBonus * 100)}%` : ''}
+                {karmaBonus.btBonus > 0 ? ` + ${tr(lang, '功德', 'Karma')} ${Math.round(karmaBonus.btBonus * 100)}%` : ''}
+                {S.season === 3 ? ` + ${tr(lang, '秋序', 'Autumn')} 3%` : ''}
               </p>
             </div>
             <div className="flex gap-2.5 font-sans">
@@ -4711,477 +6246,192 @@ export default function App() {
                 onClick={confirmBreakthrough}
                 className="flex-1 h-10 border border-emerald-500/40 hover:bg-emerald-500/15 text-emerald-300 text-[13px] font-medium rounded-xl cursor-pointer whitespace-nowrap"
               >
-                立即突破
+                {tr(lang, '立即突破', 'Break Through')}
               </button>
               <button
                 onClick={() => setActiveModal(null)}
                 className="flex-1 h-10 border border-white/10 text-zinc-400 hover:text-zinc-200 text-[13px] rounded-xl cursor-pointer whitespace-nowrap"
               >
-                取消
+                {tr(lang, '取消', 'Cancel')}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 2. Inventory Modal */}
-      {activeModal === 'inventory' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
-          <div className="max-w-4xl w-full max-h-[85vh] border border-white/10 bg-[#0b0b14] rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-6 py-4 border-b border-white/[0.06] flex justify-between items-center shrink-0">
-              <h3 className="text-sm font-bold text-zinc-200 tracking-widest">九幽乾坤袋</h3>
-              <button onClick={() => setActiveModal(null)} className="text-zinc-400 hover:text-zinc-100 text-[13px] font-sans cursor-pointer">关闭</button>
-            </div>
-
-            <div className="flex-1 p-6 overflow-y-auto space-y-4">
-              {/* Equipped Slots */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-sans">
-                {(['weapon', 'armor', 'ring', 'accessory'] as const).map(slot => {
-                  const slotNames = { weapon: '武器', armor: '防具', ring: '指环', accessory: '法宝' };
-                  const eqId = S.equipped?.[slot];
-                  const eqItem = eqId ? ITEMS.find(x => x.id === eqId) : null;
-                  return (
-                    <div key={slot} className="p-3 border border-white/[0.07] bg-white/[0.02] rounded-xl flex flex-col justify-between">
-                      <span className="text-[11px] text-zinc-500">{slotNames[slot]}</span>
-                      {eqItem ? (
-                        <div className="flex items-center justify-between gap-1.5 mt-1">
-                          <span className="text-xs text-amber-300 truncate">{eqItem.name}</span>
-                          <button onClick={() => unequipItem(slot)} className="text-[11px] text-rose-400 hover:text-rose-300 cursor-pointer shrink-0">
-                            卸下
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-xs text-zinc-600 mt-1">空置</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Filter Tabs */}
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06] font-sans overflow-x-auto">
-                {([
-                  { key: 'all', label: '全部' },
-                  { key: 'pill', label: '丹药' },
-                  { key: 'equip', label: '装备' },
-                  { key: 'mat', label: '材料' },
-                  { key: 'manual', label: '心法' },
-                  { key: 'recipe', label: '丹方' },
-                  { key: 'blueprint', label: '图谱' },
-                ] as const).map(f => (
-                  <button
-                    key={f.key}
-                    onClick={() => setInvFilter(f.key)}
-                    className={`h-8 px-3.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
-                      invFilter === f.key ? 'bg-white/10 text-zinc-100 font-medium' : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Inventory Items */}
-              {S.inv.filter(i => {
-                const d = ITEMS.find(x => x.id === i.id);
-                return d && (invFilter === 'all' || categorizeItem(d) === invFilter);
-              }).length === 0 ? (
-                <p className="text-sm text-zinc-500 text-center py-10 font-sans">暂无此类物品</p>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-sans">
-                  {S.inv.map(item => {
-                    const d = ITEMS.find(x => x.id === item.id);
-                    if (!d || (invFilter !== 'all' && categorizeItem(d) !== invFilter)) return null;
-                    const isEquip = ['atk', 'def', 'hp', 'eff'].includes(d.effect);
-                    const meta = getItemDisplayMeta(d);
-                    const sellRate = S.activeCompanion === 'ziling' ? 0.75 : 0.6;
-                    const unitSell = Math.max(5, Math.floor(d.price * sellRate));
-
-                    return (
-                      <div key={item.id} className="p-3.5 border border-white/[0.07] bg-white/[0.02] rounded-xl flex justify-between items-center gap-2.5">
-                        <div className="min-w-0">
-                          <div className={`text-[13px] font-semibold ${meta.color} flex items-center gap-1.5 truncate`}>
-                            <span className="text-[11px] text-zinc-500">{meta.label}</span>
-                            <span className="text-zinc-700">·</span>
-                            <span className="truncate">{d.name}</span>
-                            <span className="text-xs text-zinc-400 font-normal tabular-nums">×{item.qty}</span>
-                          </div>
-                          <p className="text-xs text-zinc-500 mt-1 truncate">{d.desc}</p>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            onClick={() => useInventoryItem(item.id)}
-                            className={`h-8 px-3 rounded-lg text-xs border cursor-pointer whitespace-nowrap ${
-                              isEquip
-                                ? 'border-amber-400/30 text-amber-300 hover:bg-amber-500/10'
-                                : 'border-purple-400/30 text-[#d6c8ff] hover:bg-purple-500/10'
-                            }`}
-                          >
-                            {isEquip ? '装备' : (d.effect === 'recipe' || d.effect === 'blueprint') ? '研习' : '使用'}
-                          </button>
-                          <button
-                            onClick={() => sellInventoryItem(item.id, false)}
-                            title={`单卖 +${unitSell} 灵石`}
-                            className="h-8 px-2.5 rounded-lg text-xs border border-white/[0.08] hover:border-amber-400/40 text-amber-300/90 hover:bg-amber-500/10 cursor-pointer whitespace-nowrap tabular-nums"
-                          >
-                            售+{unitSell}
-                          </button>
-                          {item.qty >= 2 && (
-                            <button
-                              onClick={() => sellInventoryItem(item.id, true)}
-                              title={`全部出售 +${unitSell * item.qty} 灵石`}
-                              className="h-8 px-2.5 rounded-lg text-xs border border-white/[0.08] hover:border-amber-400/40 text-zinc-400 hover:text-amber-300 cursor-pointer whitespace-nowrap"
-                            >
-                              全售
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 3. Shop Modal */}
-      {activeModal === 'shop' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
-          <div className="max-w-4xl w-full max-h-[85vh] border border-white/10 bg-[#0b0b14] rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-6 py-4 border-b border-white/[0.06] flex justify-between items-center shrink-0">
-              <div className="flex items-center gap-3.5">
-                <h3 className="text-sm font-bold text-zinc-200 tracking-widest">万宝坊市</h3>
-                <span className="text-[13px] text-amber-300 font-sans tabular-nums">灵石：{S.stones}</span>
-                {S.activeCompanion === 'ziling' && (
-                  <span className="text-xs text-pink-300 font-sans">· 紫灵九折</span>
-                )}
-              </div>
-              <button onClick={() => setActiveModal(null)} className="text-zinc-400 hover:text-zinc-100 text-[13px] font-sans cursor-pointer">关闭</button>
-            </div>
-
-            <div className="flex-1 p-6 overflow-y-auto space-y-4">
-              <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06] font-sans overflow-x-auto">
-                {([
-                  { key: 'all', label: '全部' },
-                  { key: 'pill', label: '丹药' },
-                  { key: 'equip', label: '装备' },
-                  { key: 'mat', label: '材料' },
-                  { key: 'manual', label: '心法' },
-                  { key: 'recipe', label: '丹方' },
-                  { key: 'blueprint', label: '图谱' },
-                ] as const).map(f => (
-                  <button
-                    key={f.key}
-                    onClick={() => setShopFilter(f.key)}
-                    className={`h-8 px-3.5 rounded-lg text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
-                      shopFilter === f.key ? 'bg-white/10 text-zinc-100 font-medium' : 'text-zinc-400 hover:text-zinc-200'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-sans">
-                {ITEMS.map(item => {
-                  if (shopFilter !== 'all' && categorizeItem(item) !== shopFilter) return null;
-                  const meta = getItemDisplayMeta(item);
-                  const finalPrice = Math.floor(item.price * (S.activeCompanion === 'ziling' ? 0.9 : 1.0));
-                  const recipeLearned = Boolean(item.recipeId && S.recipes.includes(item.recipeId));
-                  const blueprintLearned = Boolean(item.blueprintId && (S.blueprints || []).includes(item.blueprintId));
-
-                  return (
-                    <div key={item.id} className="p-3.5 border border-white/[0.07] bg-white/[0.02] rounded-xl flex justify-between items-center gap-2.5">
-                      <div className="min-w-0">
-                        <div className={`text-[13px] font-semibold ${meta.color} flex items-center gap-1.5 truncate`}>
-                          <span className="text-[11px] text-zinc-500">{meta.label}</span>
-                          <span className="text-zinc-700">·</span>
-                          <span className="truncate">{item.name}</span>
-                          {(recipeLearned || blueprintLearned) && <span className="text-[11px] text-emerald-400 shrink-0">· 已掌握</span>}
-                        </div>
-                        <p className="text-xs text-zinc-500 mt-1 truncate">{item.desc}</p>
-                      </div>
-                      <button
-                        onClick={() => buyMarketItem(item)}
-                        className="h-8 px-3 rounded-lg border border-amber-400/30 hover:border-amber-400 hover:bg-amber-500/10 text-amber-300 text-xs shrink-0 cursor-pointer whitespace-nowrap tabular-nums"
-                      >
-                        {finalPrice} 灵石
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 4. Cave Dwelling Modal */}
-      {activeModal === 'cave' && (() => {
-        const rates = getSeclusionRates();
-        const sec = S.seclusion;
-        const isSecluding = Boolean(sec?.active);
-        const remainingMs = sec?.active ? Math.max(0, sec.endTime - nowMs) : 0;
-        const totalMs = sec?.active ? Math.max(1, sec.endTime - sec.startTime) : 1;
-        const elapsedMs = sec?.active ? Math.min(totalMs, Math.max(0, nowMs - sec.startTime)) : 0;
-        const pct = sec?.active ? Math.min(100, (elapsedMs / totalMs) * 100) : 0;
-        const nextTickSec = sec?.active ? Math.max(1, Math.ceil((SECLUSION_TICK_MS - (elapsedMs % SECLUSION_TICK_MS)) / 1000)) : 30;
-
+      {/* 1.5 Lightning Tribulation Modal */}
+      {activeModal === 'tribulation' && tribState && (() => {
+        const targetRealmObj = REALMS[tribState.targetRealm];
+        const maxHp = calcMaxHp();
+        const maxSp = calcMaxSp();
+        const tribPillCount = countItem('pill_trib');
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md">
-            <div className="max-w-xl w-full max-h-[88vh] overflow-y-auto p-6 border border-white/10 bg-[#0b0b14] rounded-2xl space-y-5 shadow-2xl">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <h3 className="text-sm font-bold text-amber-300 tracking-wider">洞府仙居</h3>
-                  <span className="text-xs text-zinc-500 font-sans">· {caveCurrent.name}</span>
-                </div>
-                <button onClick={() => setActiveModal(null)} className="text-[13px] text-zinc-400 hover:text-zinc-100 font-sans cursor-pointer">关闭</button>
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/88 backdrop-blur-md">
+            <div className={`max-w-md w-full p-6 border border-amber-400/50 bg-gradient-to-b from-indigo-950/50 to-[#0b0b14] rounded-2xl space-y-4 shadow-2xl ${tribShake ? 'anim-hit-shake anim-flash-gold' : ''}`}>
+              <div className="text-center space-y-1">
+                <h3 className="text-base font-bold tracking-widest text-amber-300">
+                  {tr(lang, '⚡ 天劫降临 · 渡劫破境', '⚡ Lightning Tribulation')}
+                </h3>
+                <p className="text-xs text-zinc-300 font-sans">
+                  {realmLabel(lang, S.realm, rCurrent.name)} → {targetRealmObj ? realmLabel(lang, tribState.targetRealm, targetRealmObj.name) : ''}
+                </p>
+                <p className="text-xs text-amber-200/90 font-sans tabular-nums">
+                  {tr(lang, `第 ${tribState.wave} / ${tribState.totalWaves} 道雷劫`, `Wave ${tribState.wave} / ${tribState.totalWaves}`)}
+                  {tribState.mitigationTurns > 0 ? tr(lang, ' · 金钟减伤中', ' · Shielded') : ''}
+                </p>
               </div>
 
-              {/* Cave Stats Summary */}
-              <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.06] font-sans text-center">
-                <div>
-                  <div className="text-[11px] text-zinc-500">当前洞府</div>
-                  <div className="text-sm font-bold text-zinc-200 mt-1">{caveCurrent.name}</div>
+              <div className="space-y-2 font-sans">
+                <div className="flex justify-between text-xs tabular-nums">
+                  <span className="text-emerald-300">{tr(lang, '气血 HP', 'HP')}</span>
+                  <span className="text-zinc-200">{S.hp} / {maxHp}</span>
                 </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">修炼增效</div>
-                  <div className="text-sm font-bold text-emerald-400 mt-1 tabular-nums">+{(caveCurrent.cultBonus * 100).toFixed(0)}%</div>
+                <div className="h-2.5 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-200" style={{ width: `${Math.min(100, (S.hp / Math.max(1, maxHp)) * 100)}%` }} />
                 </div>
-                <div>
-                  <div className="text-[11px] text-zinc-500">采药增效</div>
-                  <div className="text-sm font-bold text-emerald-400 mt-1 tabular-nums">+{(caveCurrent.gatherBonus * 100).toFixed(0)}%</div>
+                <div className="flex justify-between text-xs tabular-nums">
+                  <span className="text-cyan-300">{tr(lang, '灵力 SP', 'SP')}</span>
+                  <span className="text-zinc-200">{S.sp} / {maxSp}</span>
+                </div>
+                <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                  <div className="h-full bg-gradient-to-r from-sky-500 to-indigo-400 transition-all duration-200" style={{ width: `${Math.min(100, (S.sp / Math.max(1, maxSp)) * 100)}%` }} />
                 </div>
               </div>
 
-              {/* Seclusion Idle Cultivation System (闭关潜修) */}
-              <div className="p-4 border border-purple-500/25 bg-purple-500/[0.04] rounded-2xl space-y-4 font-sans">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-[#d6c8ff] font-serif tracking-wider flex items-center gap-2">
-                      <span>闭关潜修</span>
-                      {isSecluding && (
-                        <span className="text-[11px] font-sans font-medium text-emerald-300 bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 rounded-full flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          潜修中
-                        </span>
-                      )}
-                    </h4>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      按当前修炼总倍率（+{(rates.eff * rates.caveCultMult * 100 - 100).toFixed(0)}%）自动积累修为，每 30 秒定时领取灵石与灵草
-                    </p>
-                  </div>
-                </div>
-
-                {isSecluding && sec ? (
-                  <div className="space-y-3.5">
-                    <div className="space-y-1.5">
-                      <div className="flex justify-between text-xs tabular-nums">
-                        <span className="text-zinc-400">
-                          闭关进度（{sec.completedTicks}/{sec.totalTicks} 轮 · 下次领取 {nextTickSec}s 后）
-                        </span>
-                        <span className="text-[#c4b0ff] font-semibold">剩余 {formatCountdown(remainingMs)}</span>
-                      </div>
-                      <div className="h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
-                        <div
-                          className="h-full bg-gradient-to-r from-[#a88aff] to-emerald-400 rounded-full transition-all duration-500"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-black/30 border border-white/[0.06] text-center tabular-nums">
-                      <div>
-                        <div className="text-[11px] text-zinc-500">已积修为</div>
-                        <div className="text-sm font-bold text-sky-300 mt-0.5">+{sec.gainedCult}</div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-zinc-500">已领灵石</div>
-                        <div className="text-sm font-bold text-amber-300 mt-0.5">+{sec.gainedStones}</div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-zinc-500">已领灵草</div>
-                        <div className="text-sm font-bold text-emerald-300 mt-0.5">+{sec.gainedHerbs}</div>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={stopSeclusionEarly}
-                      className="h-10 px-4 border border-rose-400/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-[13px] font-medium rounded-xl w-full cursor-pointer transition-colors"
-                    >
-                      提前出关（保留已获资源）
-                    </button>
-                  </div>
-                ) : (
-                  <div className="space-y-3.5">
-                    {/* Duration Selector (1-8 hours) */}
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="text-zinc-400">设定挂机时长</span>
-                        <span className="text-[#d6c8ff] font-bold tabular-nums">{secludeHours} 小时</span>
-                      </div>
-                      <div className="grid grid-cols-4 gap-2">
-                        {[1, 2, 4, 8].map(h => (
-                          <button
-                            key={h}
-                            onClick={() => { playSound('click', isMuted); setSecludeHours(h); }}
-                            className={`h-9 rounded-xl border text-xs font-medium transition-colors cursor-pointer tabular-nums ${
-                              secludeHours === h
-                                ? 'border-purple-400/70 bg-purple-500/20 text-[#e4dcff]'
-                                : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200'
-                            }`}
-                          >
-                            {h} 小时
-                          </button>
-                        ))}
-                      </div>
-                      <input
-                        type="range"
-                        min={1}
-                        max={8}
-                        step={1}
-                        value={secludeHours}
-                        onChange={e => setSecludeHours(Number(e.target.value))}
-                        className="w-full accent-[#a88aff] cursor-pointer"
-                        aria-label="闭关挂机时长"
-                      />
-                    </div>
-
-                    {/* Expected Yield Preview */}
-                    <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-black/30 border border-white/[0.06] text-center tabular-nums">
-                      <div>
-                        <div className="text-[11px] text-zinc-500">预计总修为</div>
-                        <div className="text-sm font-bold text-sky-300 mt-0.5">+{rates.cultPerHour * secludeHours}</div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-zinc-500">预计总灵石</div>
-                        <div className="text-sm font-bold text-amber-300 mt-0.5">+{rates.stonesPerHour * secludeHours}</div>
-                      </div>
-                      <div>
-                        <div className="text-[11px] text-zinc-500">预计总灵草</div>
-                        <div className="text-sm font-bold text-emerald-300 mt-0.5">+{rates.herbsPerHour * secludeHours}</div>
-                      </div>
-                    </div>
-
-                    <button
-                      onClick={() => startSeclusion(secludeHours)}
-                      className="h-10 px-4 bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/50 text-[#e4dcff] text-[13px] font-semibold rounded-xl w-full cursor-pointer transition-colors"
-                    >
-                      开启闭关潜修（{secludeHours} 小时）
-                    </button>
-                  </div>
-                )}
+              <div className="p-3 rounded-xl bg-black/40 border border-white/[0.06] space-y-1 text-xs font-sans max-h-28 overflow-y-auto">
+                {tribState.waveLog.map((line, i) => (
+                  <p key={i} className={i === tribState.waveLog.length - 1 ? 'text-amber-200' : 'text-zinc-400'}>
+                    {line}
+                  </p>
+                ))}
               </div>
 
-              {/* Cave Upgrade Section */}
-              {caveNext ? (
-                <div className="p-4 border border-white/[0.07] bg-white/[0.02] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-sans">
-                  <div className="text-[13px] text-zinc-300">
-                    扩建下一级：<span className="text-[#c4b0ff] font-bold">{caveNext.name}</span> · 需 <span className="text-amber-300 font-bold tabular-nums">{caveNext.cost}</span> 灵石
-                  </div>
-                  <button
-                    onClick={upgradeCaveDwelling}
-                    className="h-9 px-4 bg-white/[0.04] hover:bg-purple-500/20 border border-purple-400/35 text-[#d6c8ff] text-[13px] font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    升级洞府
-                  </button>
-                </div>
-              ) : (
-                <p className="text-[13px] text-amber-300 text-center font-sans">洞府已臻至圆满极境。</p>
-              )}
+              <div className="grid grid-cols-3 gap-2 font-sans">
+                <button
+                  type="button"
+                  onClick={() => resolveTribulationWave('endure')}
+                  className="h-10 px-2 rounded-xl border border-rose-400/45 bg-rose-500/12 hover:bg-rose-500/22 text-rose-200 text-xs font-medium cursor-pointer"
+                >
+                  {tr(lang, '引雷硬抗', 'Endure')}
+                </button>
+                <button
+                  type="button"
+                  disabled={S.sp < 20}
+                  onClick={() => resolveTribulationWave('shield')}
+                  className={`h-10 px-2 rounded-xl border text-xs font-medium cursor-pointer ${
+                    S.sp >= 20
+                      ? 'border-cyan-400/45 bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-200'
+                      : 'border-white/[0.06] text-zinc-600 cursor-not-allowed'
+                  }`}
+                >
+                  {tr(lang, '金钟(20SP)', 'Shield(20)')}
+                </button>
+                <button
+                  type="button"
+                  disabled={tribPillCount <= 0}
+                  onClick={() => resolveTribulationWave('pill')}
+                  className={`h-10 px-2 rounded-xl border text-xs font-medium cursor-pointer tabular-nums ${
+                    tribPillCount > 0
+                      ? 'border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200'
+                      : 'border-white/[0.06] text-zinc-600 cursor-not-allowed'
+                  }`}
+                >
+                  {tr(lang, `渡劫丹(${tribPillCount})`, `Pill(${tribPillCount})`)}
+                </button>
+              </div>
             </div>
           </div>
         );
       })()}
 
+      {/* 2. Inventory Modal */}
+      {activeModal === 'inventory' && (
+        <InventoryModal
+          lang={lang}
+          state={S}
+          filter={invFilter}
+          onFilterChange={setInvFilter}
+          onQuickEquip={handleQuickEquip}
+          onUnequip={unequipItem}
+          onUseItem={useInventoryItem}
+          onSellItem={sellInventoryItem}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* 3. Shop Modal */}
+      {activeModal === 'shop' && (
+        <ShopModal
+          lang={lang}
+          state={S}
+          filter={shopFilter}
+          onFilterChange={setShopFilter}
+          onBuy={buyMarketItem}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* 4. Cave Dwelling Modal */}
+      {activeModal === 'cave' && (
+        <CaveModal
+          lang={lang}
+          state={S}
+          rates={getSeclusionRates()}
+          secludeHours={secludeHours}
+          nowMs={nowMs}
+          seclusionTickMs={SECLUSION_TICK_MS}
+          onSetSecludeHours={setSecludeHours}
+          onStartSeclusion={startSeclusion}
+          onStopSeclusionEarly={stopSeclusionEarly}
+          onUnlockGarden={unlockGarden}
+          onPlantGarden={plantGarden}
+          onHarvestGarden={harvestGarden}
+          onUpgradeCave={upgradeCaveDwelling}
+          onPlayClick={() => playSound('click', isMuted)}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
       {/* 5. Sect Contribution Shop Modal */}
       {activeModal === 'sectShop' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
-          <div className="max-w-4xl w-full max-h-[85vh] border border-white/10 bg-[#0b0b14] rounded-2xl flex flex-col overflow-hidden shadow-2xl">
-            <div className="px-6 py-4 border-b border-white/[0.06] flex justify-between items-center shrink-0">
-              <div className="flex items-center gap-3.5">
-                <h3 className="text-sm font-bold text-zinc-200 tracking-widest">宗门天库兑换</h3>
-                <span className="text-[13px] text-[#c4b0ff] font-sans tabular-nums">贡献：{S.sectContribute}</span>
-                <span className="text-xs text-zinc-500 font-sans">· {['外门弟子', '内门执事', '宗门长老', '隐世宗主'][S.sectRank]}</span>
-              </div>
-              <button onClick={() => setActiveModal(null)} className="text-zinc-400 hover:text-zinc-100 text-[13px] font-sans cursor-pointer">关闭</button>
-            </div>
-
-            <div className="flex-1 p-6 overflow-y-auto">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 font-sans">
-                {SECT_SHOP_ITEMS.map(item => {
-                  const minRank = item.minRank || 0;
-                  const rankLocked = S.sectRank < minRank;
-                  const rankLabel = ['外门弟子', '内门执事', '宗门长老', '隐世宗主'][minRank];
-
-                  const buySectItem = () => {
-                    playSound('click', isMuted);
-                    if (rankLocked) {
-                      addLog(`职位不足！兑换【${item.name}】需晋升为【${rankLabel}】。`, 'danger');
-                      return;
-                    }
-                    if (S.sectContribute < item.cost) {
-                      addLog('仙门奉献值功高不足！无法支取。', 'danger');
-                      return;
-                    }
-                    let nextInv = [...S.inv];
-                    const existing = nextInv.find(x => x.id === item.id);
-                    if (existing) existing.qty += item.quantity;
-                    else nextInv.push({ id: item.id, qty: item.quantity });
-                    addLog(`兑换成功！耗费 ${item.cost} 奉献值领取【${item.name}】×${item.quantity}。`, 'gold');
-                    setS(prev => ({
-                      ...prev,
-                      sectContribute: prev.sectContribute - item.cost,
-                      inv: nextInv
-                    }));
-                  };
-
-                  const actualItem = ITEMS.find(x => x.id === item.id);
-                  const meta = actualItem ? getItemDisplayMeta(actualItem) : { color: 'text-zinc-200', label: '仙材' };
-                  const blueprintLearned = Boolean(actualItem?.blueprintId && (S.blueprints || []).includes(actualItem.blueprintId));
-
-                  return (
-                    <div key={item.id} className={`p-3.5 border border-white/[0.07] bg-white/[0.02] rounded-xl flex justify-between items-center gap-2.5 ${rankLocked ? 'opacity-60' : ''}`}>
-                      <div className="min-w-0">
-                        <div className={`text-[13px] font-semibold ${meta.color} flex items-center gap-1.5 truncate`}>
-                          <span className="text-[11px] text-zinc-500">{meta.label}</span>
-                          <span className="text-zinc-700">·</span>
-                          <span className="truncate">{item.name} ×{item.quantity}</span>
-                          {blueprintLearned && <span className="text-[11px] text-emerald-400 shrink-0">· 已掌握</span>}
-                          {minRank > 0 && (
-                            <span className="text-[11px] text-amber-400/80 shrink-0">· 需{rankLabel.slice(-2)}</span>
-                          )}
-                        </div>
-                        <p className="text-xs text-zinc-500 mt-1 truncate">
-                          {actualItem ? actualItem.desc : '宗门珍稀炼器原料'}
-                        </p>
-                      </div>
-                      <button
-                        onClick={buySectItem}
-                        disabled={rankLocked}
-                        className={`h-8 px-3.5 rounded-lg border text-xs shrink-0 whitespace-nowrap tabular-nums ${
-                          rankLocked
-                            ? 'border-white/[0.06] text-zinc-500 cursor-not-allowed'
-                            : 'border-purple-400/35 hover:border-purple-400 hover:bg-purple-500/15 text-[#d6c8ff] cursor-pointer'
-                        }`}
-                      >
-                        {item.cost} 贡献
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </div>
+        <SectShopModal
+          lang={lang}
+          state={S}
+          onBuySectItem={(item, rankLocked, rankLabel) => {
+            playSound('click', isMuted);
+            if (rankLocked) {
+              addLog(tr(lang, `职位不足！兑换【${item.name}】需晋升为【${rankLabel}】。`, `Rank too low! Requires [${rankLabel}].`), 'danger');
+              return;
+            }
+            if (S.sectContribute < item.cost) {
+              addLog(tr(lang, '仙门奉献值功高不足！无法支取。', 'Insufficient Sect Contribution!'), 'danger');
+              return;
+            }
+            const nextInv = [...S.inv];
+            const existing = nextInv.find(x => x.id === item.id);
+            if (existing) existing.qty += item.quantity;
+            else nextInv.push({ id: item.id, qty: item.quantity });
+            addLog(tr(lang, `兑换成功！耗费 ${item.cost} 奉献值领取【${item.name}】×${item.quantity}。`, `Exchanged ${item.cost} Contrib for [${itemName(lang, item.id, item.name)}] ×${item.quantity}.`), 'gold');
+            setS(prev => ({
+              ...prev,
+              sectContribute: prev.sectContribute - item.cost,
+              inv: nextInv,
+            }));
+          }}
+          onClose={() => setActiveModal(null)}
+        />
       )}
 
       {/* 6. Formations / Arrays Modal */}
       {activeModal === 'formations' && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
-          <div className="max-w-4xl w-full max-h-[86vh] border border-white/10 bg-[#0b0b14] rounded-2xl flex flex-col overflow-hidden shadow-2xl">
+        <div
+          onClick={() => setActiveModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="max-w-4xl w-full max-h-[86vh] border border-white/10 bg-[#0b0b14] rounded-2xl flex flex-col overflow-hidden shadow-2xl"
+          >
             {/* Modal Header */}
             <div className="px-6 py-4 border-b border-white/[0.06] flex justify-between items-center shrink-0">
               <div className="flex items-center gap-3">
@@ -5197,9 +6447,9 @@ export default function App() {
                   ☯
                 </motion.div>
                 <div className="flex items-center gap-2.5">
-                  <h3 className="text-sm font-bold text-zinc-200 tracking-widest">守护阵盘</h3>
+                  <h3 className="text-sm font-bold text-zinc-200 tracking-widest">{tr(lang, '守护阵盘', 'Guardian Arrays')}</h3>
                   <span className="text-xs text-zinc-500 font-sans tabular-nums">
-                    已布 {S.activeFormations.length}/{FORMATIONS.length} · 连携 {activeSynergies.length}/{FORMATION_SYNERGIES.length}
+                    {tr(lang, `已布 ${S.activeFormations.length}/${FORMATIONS.length} · 连携 ${activeSynergies.length}/${FORMATION_SYNERGIES.length}`, `Active ${S.activeFormations.length}/${FORMATIONS.length} · Syn ${activeSynergies.length}/${FORMATION_SYNERGIES.length}`)}
                   </span>
                 </div>
               </div>
@@ -5207,7 +6457,7 @@ export default function App() {
                 onClick={() => setActiveModal(null)}
                 className="text-zinc-400 hover:text-zinc-100 text-[13px] font-sans cursor-pointer whitespace-nowrap shrink-0"
               >
-                关闭
+                {tr(lang, '关闭', 'Close')}
               </button>
             </div>
             
@@ -5252,22 +6502,22 @@ export default function App() {
                     <div>
                       <div className="flex flex-wrap items-center gap-2.5">
                         <h4 className="text-sm font-bold text-amber-300 font-serif tracking-wider">
-                          守护阵盘周天中枢
+                          {tr(lang, '守护阵盘周天中枢', 'Array Core & Synergy Hub')}
                         </h4>
                         <span className="text-xs text-zinc-400 font-sans tabular-nums">
-                          运转阵法: <span className="text-emerald-400 font-bold">{S.activeFormations.length}</span> / {FORMATIONS.length}
+                          {tr(lang, '运转阵法', 'Active')}: <span className="text-emerald-400 font-bold">{S.activeFormations.length}</span> / {FORMATIONS.length}
                         </span>
                         <span className="text-zinc-600">·</span>
                         <span className="text-xs text-zinc-400 font-sans tabular-nums">
-                          阵法连携: <span className={activeSynergies.length > 0 ? 'text-amber-300 font-bold' : 'text-zinc-400 font-medium'}>{activeSynergies.length}</span> / {FORMATION_SYNERGIES.length}
+                          {tr(lang, '阵法连携', 'Synergies')}: <span className={activeSynergies.length > 0 ? 'text-amber-300 font-bold' : 'text-zinc-400 font-medium'}>{activeSynergies.length}</span> / {FORMATION_SYNERGIES.length}
                         </span>
                       </div>
                       <p className="text-xs text-zinc-400 mt-1 leading-relaxed font-sans">
                         {activeSynergies.length > 0
-                          ? '✦ 金辉共鸣已成！连携大阵正协同周天法则运转，联动属性已实时灌注本命修为与攻防面板。'
+                          ? tr(lang, '✦ 金辉共鸣已成！连携大阵正协同周天法则运转，联动属性已实时灌注本命修为与攻防面板。', '✦ Synergy resonance active! Linked arrays are boosting your stats and cultivation live.')
                           : S.activeFormations.length > 0
-                            ? '✦ 诸天星位阵眼互为犄角，若再激活成对连携阵法即可引动金色共鸣增幅。'
-                            : '✧ 阵盘诸位尚处静默状态，激活特定双阵组合即可唤醒高阶阵法连携。'}
+                            ? tr(lang, '✦ 诸天星位阵眼互为犄角，若再激活成对连携阵法即可引动金色共鸣增幅。', '✦ Activate matching array pairs to trigger golden synergy bonuses.')
+                            : tr(lang, '✧ 阵盘诸位尚处静默状态，激活特定双阵组合即可唤醒高阶阵法连携。', '✧ Array slots are idle. Activate pairs of arrays to unlock synergies.')}
                       </p>
                     </div>
                   </div>
@@ -5277,15 +6527,15 @@ export default function App() {
                 <div className="mt-4 pt-3.5 border-t border-white/[0.06] relative z-10">
                   <div className="flex items-center justify-between mb-2.5">
                     <span className="text-xs font-bold text-amber-200 tracking-wider font-serif flex items-center gap-2">
-                      <span>✦ 阵法连携联动谱</span>
+                      <span>{tr(lang, '✦ 阵法连携联动谱', '✦ Synergy Pairs')}</span>
                       {activeSynergies.length > 0 && (
                         <span className="text-[10px] font-sans font-semibold text-amber-300 bg-amber-400/15 border border-amber-400/40 px-2 py-0.5 rounded shadow-[0_0_10px_rgba(251,191,36,0.25)]">
-                          联动加成生效中
+                          {tr(lang, '联动加成生效中', 'Active')}
                         </span>
                       )}
                     </span>
                     <span className="text-xs text-zinc-400 font-sans tabular-nums">
-                      已共鸣 {activeSynergies.length}/{FORMATION_SYNERGIES.length} 组
+                      {tr(lang, `已共鸣 ${activeSynergies.length}/${FORMATION_SYNERGIES.length} 组`, `${activeSynergies.length}/${FORMATION_SYNERGIES.length} active`)}
                     </span>
                   </div>
 
@@ -5293,9 +6543,10 @@ export default function App() {
                     {FORMATION_SYNERGIES.map(syn => {
                       const matchedCount = syn.requires.filter(reqId => S.activeFormations.includes(reqId)).length;
                       const isSynergyActive = matchedCount === syn.requires.length;
+                      const synEn = FORMATION_SYNERGY_EN[syn.id];
                       const reqNames = syn.requires.map(reqId => ({
                         id: reqId,
-                        name: FORMATIONS.find(f => f.id === reqId)?.name || reqId,
+                        name: lang === 'en' ? (FORMATION_EN[reqId]?.name || reqId) : (FORMATIONS.find(f => f.id === reqId)?.name || reqId),
                         owned: S.activeFormations.includes(reqId)
                       }));
 
@@ -5324,7 +6575,7 @@ export default function App() {
                                 {syn.icon}
                               </span>
                               <span className={`text-xs font-bold font-serif truncate ${isSynergyActive ? 'text-amber-200' : 'text-zinc-300'}`}>
-                                {syn.name}
+                                {lang === 'en' && synEn ? synEn.name : syn.name}
                               </span>
                             </div>
                             <span
@@ -5336,7 +6587,7 @@ export default function App() {
                                     : 'text-zinc-500'
                               }`}
                             >
-                              {isSynergyActive ? '✦ 已连携 2/2' : `进度 ${matchedCount}/2`}
+                              {isSynergyActive ? tr(lang, '✦ 已连携 2/2', '✦ Active 2/2') : `${matchedCount}/2`}
                             </span>
                           </div>
 
@@ -5443,15 +6694,15 @@ export default function App() {
                             <div>
                               <div className="flex items-center gap-1.5 flex-wrap">
                                 <span className={`text-sm font-bold font-serif ${hasSynergy ? 'text-amber-100 drop-shadow-[0_0_8px_rgba(251,191,36,0.55)]' : active ? 'text-amber-200 drop-shadow-[0_0_6px_rgba(251,191,36,0.3)]' : 'text-zinc-200'}`}>
-                                  {form.name}
+                                  {lang === 'en' ? (FORMATION_EN[form.id]?.name || form.name) : form.name}
                                 </span>
                                 {active && (
                                   <span className="text-[11px] text-amber-300/90 font-sans">
-                                    · 护持中
+                                    · {tr(lang, '护持中', 'Active')}
                                   </span>
                                 )}
                               </div>
-                              <p className="text-xs text-zinc-400 mt-0.5 leading-snug">{form.desc}</p>
+                              <p className="text-xs text-zinc-400 mt-0.5 leading-snug">{lang === 'en' ? (FORMATION_EN[form.id]?.desc || form.desc) : form.desc}</p>
                             </div>
                           </div>
 
@@ -5514,17 +6765,17 @@ export default function App() {
                                 </div>
                                 <div>
                                   <div className="flex items-center gap-1.5">
-                                    <span className="text-[11px] text-zinc-400">大阵加持:</span>
+                                    <span className="text-[11px] text-zinc-400">{tr(lang, '大阵加持:', 'Array Boost:')}</span>
                                     <span className="text-[13px] font-bold text-amber-300 font-sans tracking-wide">
-                                      {meta.attrName}
+                                      {lang === 'en' && FORMATION_META_EN[form.id] ? FORMATION_META_EN[form.id].attrName : meta.attrName}
                                     </span>
                                     <span className="text-sm font-extrabold text-amber-200 font-sans tabular-nums drop-shadow-[0_0_6px_rgba(251,191,36,0.5)]">
                                       {meta.formattedVal}
                                     </span>
                                   </div>
                                   <div className="text-[11px] text-zinc-400 font-serif flex items-center gap-1">
-                                    <span className="text-amber-400/80">✦ {meta.energyType}:</span>
-                                    <span className="text-zinc-500 truncate max-w-[160px] sm:max-w-none">{meta.streamText}</span>
+                                    <span className="text-amber-400/80">✦ {lang === 'en' && FORMATION_META_EN[form.id] ? FORMATION_META_EN[form.id].energyType : meta.energyType}:</span>
+                                    <span className="text-zinc-500 truncate max-w-[160px] sm:max-w-none">{lang === 'en' && FORMATION_META_EN[form.id] ? FORMATION_META_EN[form.id].streamText : meta.streamText}</span>
                                   </div>
                                 </div>
                               </div>
@@ -5626,6 +6877,96 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* 7. Save Export / Import Modal */}
+      {activeModal === 'backup' && (
+        <BackupModal
+          lang={lang}
+          exportCode={exportCode}
+          importCode={importCode}
+          backupCopied={copiedBackup}
+          backupMsg={backupMsg}
+          onImportCodeChange={setImportCode}
+          onCopy={copyExportCode}
+          onImport={handleImportSave}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
+      {/* 8. Auto-Claimed Offline Progress Summary Modal */}
+      <AnimatePresence>
+        {offlineGains && (
+          <OfflineModal
+            lang={lang}
+            gains={offlineGains}
+            onClose={() => setOfflineGains(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 9. Reincarnation Prestige & Permanent Karma Perks Modal */}
+      <AnimatePresence>
+        {showReincModal && (
+          <ReincarnationModal
+            lang={lang}
+            state={S}
+            onClose={() => setShowReincModal(false)}
+            onReincarnate={doReincarnate}
+            onBuyPerk={buyKarmaPerk}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 10. In-App Reset Confirmation Modal */}
+      <AnimatePresence>
+        {showResetConfirm && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            onClick={() => setShowResetConfirm(false)}
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 8 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              transition={{ duration: 0.16 }}
+              onClick={e => e.stopPropagation()}
+              className="max-w-sm w-full p-6 border border-rose-500/30 bg-[#0b0b14] rounded-2xl space-y-4 shadow-2xl text-center"
+            >
+              <div className="w-10 h-10 rounded-full bg-rose-500/15 border border-rose-400/30 flex items-center justify-center mx-auto">
+                <Trash2 size={18} className="text-rose-400" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-sm font-bold text-zinc-100 tracking-wider">
+                  {tr(lang, '确认重置存档？', 'Reset All Progress?')}
+                </h3>
+                <p className="text-xs text-zinc-400 font-sans leading-relaxed">
+                  {tr(lang, '此操作将清除本地全部修为、物品与轮回记录，且无法撤销。建议先在设置中导出存档码。', 'This permanently clears all local progress and cannot be undone. Export your save code first if needed.')}
+                </p>
+              </div>
+              <div className="flex gap-2.5 font-sans pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowResetConfirm(false)}
+                  className="flex-1 h-10 rounded-xl border border-white/12 text-zinc-200 hover:bg-white/[0.06] text-xs font-medium cursor-pointer transition-colors"
+                >
+                  {tr(lang, '取消', 'Cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmHardReset}
+                  className="flex-1 h-10 rounded-xl border border-rose-500/50 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-semibold cursor-pointer transition-colors"
+                >
+                  {tr(lang, '确认重置', 'Reset Save')}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
     </div>
   );
