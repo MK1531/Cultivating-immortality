@@ -65,54 +65,54 @@ export const CaveModal: React.FC<CaveModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1c1812]/50 backdrop-blur-md"
     >
       <div
         onClick={e => e.stopPropagation()}
-        className="max-w-xl w-full max-h-[88vh] overflow-y-auto p-5 sm:p-6 border border-white/10 bg-[#0b0b14] rounded-2xl space-y-5 shadow-2xl"
+        className="max-w-xl w-full max-h-[88vh] overflow-y-auto p-5 sm:p-6 border border-[#c7b79c] bg-[#f7f2e8] rounded-2xl space-y-5 shadow-2xl"
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <h3 className="text-sm font-bold text-amber-300 tracking-wider">
+            <h3 className="text-sm font-bold text-[#7f5b1d] tracking-wider">
               {tr(lang, '洞府仙居', 'Cave Dwelling')}
             </h3>
-            <span className="text-xs text-zinc-400 font-sans">· {caveCurrentName}</span>
+            <span className="text-xs text-[#574d3f] font-sans">· {caveCurrentName}</span>
           </div>
-          <button onClick={onClose} className="text-xs text-zinc-300 hover:text-zinc-100 font-sans cursor-pointer px-2 py-1 rounded-lg hover:bg-white/[0.06] transition-colors">
+          <button onClick={onClose} className="text-xs text-[#383128] hover:text-[#1f1c17] font-sans cursor-pointer px-2 py-1 rounded-lg hover:bg-[#e3d9c7] transition-colors">
             {tr(lang, '关闭', 'Close')}
           </button>
         </div>
 
         {/* Cave Stats Summary */}
-        <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.06] font-sans text-center">
+        <div className="grid grid-cols-3 gap-2.5 p-3.5 rounded-xl bg-[#efe7d8] border border-[#d8ccb7] font-sans text-center">
           <div>
-            <div className="text-[11px] text-zinc-500">{tr(lang, '当前洞府', 'Cave Tier')}</div>
-            <div className="text-sm font-bold text-zinc-200 mt-1">{caveCurrentName}</div>
+            <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '当前洞府', 'Cave Tier')}</div>
+            <div className="text-sm font-bold text-[#26211b] mt-1">{caveCurrentName}</div>
           </div>
           <div>
-            <div className="text-[11px] text-zinc-500">{tr(lang, '修炼增效', 'Cult Bonus')}</div>
-            <div className="text-sm font-bold text-emerald-400 mt-1 tabular-nums">+{(caveCurrent.cultBonus * 100).toFixed(0)}%</div>
+            <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '修炼增效', 'Cult Bonus')}</div>
+            <div className="text-sm font-bold text-[#2e6f5e] mt-1 tabular-nums">+{(caveCurrent.cultBonus * 100).toFixed(0)}%</div>
           </div>
           <div>
-            <div className="text-[11px] text-zinc-500">{tr(lang, '采药增效', 'Herb Bonus')}</div>
-            <div className="text-sm font-bold text-emerald-400 mt-1 tabular-nums">+{(caveCurrent.gatherBonus * 100).toFixed(0)}%</div>
+            <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '采药增效', 'Herb Bonus')}</div>
+            <div className="text-sm font-bold text-[#2e6f5e] mt-1 tabular-nums">+{(caveCurrent.gatherBonus * 100).toFixed(0)}%</div>
           </div>
         </div>
 
         {/* Seclusion Idle Cultivation System */}
-        <div className="p-4 border border-purple-500/25 bg-purple-500/[0.04] rounded-2xl space-y-4 font-sans">
+        <div className="p-4 border border-[#8f6b2e]/35 bg-[#4a3560]/[0.06] rounded-2xl space-y-4 font-sans">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h4 className="text-sm font-bold text-[#d6c8ff] font-serif tracking-wider flex items-center gap-2">
+              <h4 className="text-sm font-bold text-[#7d281c] font-serif tracking-wider flex items-center gap-2">
                 <span>{tr(lang, '闭关潜修', 'Seclusion')}</span>
                 {isSecluding && (
-                  <span className="text-[11px] font-sans font-medium text-emerald-300 bg-emerald-500/15 border border-emerald-400/35 px-2 py-0.5 rounded-full flex items-center gap-1.5">
+                  <span className="text-[11px] font-sans font-medium text-[#24614f] bg-[#2e6f5e]/14 border border-emerald-400/35 px-2 py-0.5 rounded-full flex items-center gap-1.5">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                     {tr(lang, '潜修中', 'Active')}
                   </span>
                 )}
               </h4>
-              <p className="text-xs text-zinc-400 mt-0.5">
+              <p className="text-xs text-[#574d3f] mt-0.5">
                 {tr(
                   lang,
                   `按当前修炼总倍率（+${(rates.eff * rates.caveCultMult * 100 - 100).toFixed(0)}%）自动积累修为，每 30 秒定时领取灵石与灵草`,
@@ -126,43 +126,43 @@ export const CaveModal: React.FC<CaveModalProps> = ({
             <div className="space-y-3.5">
               <div className="space-y-1.5">
                 <div className="flex justify-between text-xs tabular-nums">
-                  <span className="text-zinc-400">
+                  <span className="text-[#574d3f]">
                     {tr(
                       lang,
                       `闭关进度（${sec.completedTicks}/${sec.totalTicks} 轮 · 下次领取 ${nextTickSec}s 后）`,
                       `Progress (${sec.completedTicks}/${sec.totalTicks} ticks · next in ${nextTickSec}s)`
                     )}
                   </span>
-                  <span className="text-[#c4b0ff] font-semibold">
+                  <span className="text-[#a63a2a] font-semibold">
                     {tr(lang, '剩余', 'Left')} {formatCountdown(remainingMs)}
                   </span>
                 </div>
-                <div className="h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
+                <div className="h-2.5 rounded-full bg-[#e3d9c7] overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-[#a88aff] to-emerald-400 rounded-full transition-all duration-500"
+                    className="h-full bg-gradient-to-r from-[#a63a2a] to-emerald-400 rounded-full transition-all duration-500"
                     style={{ width: `${pct}%` }}
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-black/30 border border-white/[0.06] text-center tabular-nums">
+              <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-[#efe7d8] border border-[#d8ccb7] text-center tabular-nums">
                 <div>
-                  <div className="text-[11px] text-zinc-500">{tr(lang, '已积修为', 'Cultivation')}</div>
-                  <div className="text-sm font-bold text-sky-300 mt-0.5">+{sec.gainedCult}</div>
+                  <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '已积修为', 'Cultivation')}</div>
+                  <div className="text-sm font-bold text-[#20596c] mt-0.5">+{sec.gainedCult}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-zinc-500">{tr(lang, '已领灵石', 'Stones')}</div>
-                  <div className="text-sm font-bold text-amber-300 mt-0.5">+{sec.gainedStones}</div>
+                  <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '已领灵石', 'Stones')}</div>
+                  <div className="text-sm font-bold text-[#7f5b1d] mt-0.5">+{sec.gainedStones}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-zinc-500">{tr(lang, '已领灵草', 'Herbs')}</div>
-                  <div className="text-sm font-bold text-emerald-300 mt-0.5">+{sec.gainedHerbs}</div>
+                  <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '已领灵草', 'Herbs')}</div>
+                  <div className="text-sm font-bold text-[#24614f] mt-0.5">+{sec.gainedHerbs}</div>
                 </div>
               </div>
 
               <button
                 onClick={onStopSeclusionEarly}
-                className="h-10 px-4 border border-rose-400/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 text-[13px] font-medium rounded-xl w-full cursor-pointer transition-colors"
+                className="h-10 px-4 border border-rose-400/35 bg-[#a63a2a]/10 hover:bg-[#a63a2a]/16 text-[#7d261a] text-[13px] font-medium rounded-xl w-full cursor-pointer transition-colors"
               >
                 {tr(lang, '提前出关（保留已获资源）', 'End Seclusion Early (keep rewards)')}
               </button>
@@ -171,8 +171,8 @@ export const CaveModal: React.FC<CaveModalProps> = ({
             <div className="space-y-3.5">
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-400">{tr(lang, '设定挂机时长', 'Seclusion Duration')}</span>
-                  <span className="text-[#d6c8ff] font-bold tabular-nums">
+                  <span className="text-[#574d3f]">{tr(lang, '设定挂机时长', 'Seclusion Duration')}</span>
+                  <span className="text-[#7d281c] font-bold tabular-nums">
                     {tr(lang, `${secludeHours} 小时`, `${secludeHours}h`)}
                   </span>
                 </div>
@@ -183,8 +183,8 @@ export const CaveModal: React.FC<CaveModalProps> = ({
                       onClick={() => { onPlayClick(); onSetSecludeHours(h); }}
                       className={`h-9 rounded-xl border text-xs font-medium transition-colors cursor-pointer tabular-nums ${
                         secludeHours === h
-                          ? 'border-purple-400/70 bg-purple-500/20 text-[#e4dcff]'
-                          : 'border-white/[0.08] bg-white/[0.02] text-zinc-400 hover:text-zinc-200'
+                          ? 'border-purple-400/70 bg-[#4a3560]/14 text-[#7d281c]'
+                          : 'border-[#cfc0a7] bg-[#f3ece0]/75 text-[#574d3f] hover:text-[#26211b]'
                       }`}
                     >
                       {tr(lang, `${h} 小时`, `${h}h`)}
@@ -203,24 +203,24 @@ export const CaveModal: React.FC<CaveModalProps> = ({
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-black/30 border border-white/[0.06] text-center tabular-nums">
+              <div className="grid grid-cols-3 gap-2.5 p-3 rounded-xl bg-[#efe7d8] border border-[#d8ccb7] text-center tabular-nums">
                 <div>
-                  <div className="text-[11px] text-zinc-500">{tr(lang, '预计总修为', 'Est. Cult')}</div>
-                  <div className="text-sm font-bold text-sky-300 mt-0.5">+{rates.cultPerHour * secludeHours}</div>
+                  <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '预计总修为', 'Est. Cult')}</div>
+                  <div className="text-sm font-bold text-[#20596c] mt-0.5">+{rates.cultPerHour * secludeHours}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-zinc-500">{tr(lang, '预计总灵石', 'Est. Stones')}</div>
-                  <div className="text-sm font-bold text-amber-300 mt-0.5">+{rates.stonesPerHour * secludeHours}</div>
+                  <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '预计总灵石', 'Est. Stones')}</div>
+                  <div className="text-sm font-bold text-[#7f5b1d] mt-0.5">+{rates.stonesPerHour * secludeHours}</div>
                 </div>
                 <div>
-                  <div className="text-[11px] text-zinc-500">{tr(lang, '预计总灵草', 'Est. Herbs')}</div>
-                  <div className="text-sm font-bold text-emerald-300 mt-0.5">+{rates.herbsPerHour * secludeHours}</div>
+                  <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '预计总灵草', 'Est. Herbs')}</div>
+                  <div className="text-sm font-bold text-[#24614f] mt-0.5">+{rates.herbsPerHour * secludeHours}</div>
                 </div>
               </div>
 
               <button
                 onClick={() => onStartSeclusion(secludeHours)}
-                className="h-10 px-4 bg-purple-500/20 hover:bg-purple-500/30 border border-purple-400/50 text-[#e4dcff] text-[13px] font-semibold rounded-xl w-full cursor-pointer transition-colors"
+                className="h-10 px-4 bg-[#4a3560]/14 hover:bg-purple-500/30 border border-[#a63a2a]/55 text-[#7d281c] text-[13px] font-semibold rounded-xl w-full cursor-pointer transition-colors"
               >
                 {tr(lang, `开启闭关潜修（${secludeHours} 小时）`, `Start Seclusion (${secludeHours}h)`)}
               </button>
@@ -231,11 +231,11 @@ export const CaveModal: React.FC<CaveModalProps> = ({
         {/* Herb Garden Section */}
         <div className="p-4 border border-emerald-500/25 bg-emerald-500/[0.04] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-sans">
           <div className="space-y-0.5">
-            <div className="text-[13px] font-bold text-emerald-300 flex items-center gap-1.5">
+            <div className="text-[13px] font-bold text-[#24614f] flex items-center gap-1.5">
               <Sprout size={15} />
               <span>{tr(lang, '洞府灵药园', 'Herb Garden')}</span>
             </div>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-[#574d3f]">
               {state.gardenPlot === 0
                 ? tr(lang, '开辟后可培育灵草、灵芝、仙灵草及寒铁矿。', 'Grow herbs, lingzhi, spirit herbs, and cold iron ore passively.')
                 : state.gardenPlot === 1
@@ -248,26 +248,26 @@ export const CaveModal: React.FC<CaveModalProps> = ({
           {state.gardenPlot === 0 ? (
             <button
               onClick={onUnlockGarden}
-              className="h-9 px-4 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+              className="h-9 px-4 bg-[#2e6f5e]/14 hover:bg-emerald-500/25 border border-emerald-400/40 text-[#1e5444] text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
             >
               {tr(lang, '开辟 · 300 灵石', 'Unlock · 300')}
             </button>
           ) : state.gardenPlot === 1 ? (
             <button
               onClick={onPlantGarden}
-              className="h-9 px-4 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/40 text-emerald-200 text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+              className="h-9 px-4 bg-[#2e6f5e]/14 hover:bg-emerald-500/25 border border-emerald-400/40 text-[#1e5444] text-xs font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
             >
               {tr(lang, '播种 · 30 灵石', 'Plant · 30')}
             </button>
           ) : (state.gardenTurnsLeft ?? 0) <= 0 ? (
             <button
               onClick={onHarvestGarden}
-              className="h-9 px-4 bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/55 text-amber-200 text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+              className="h-9 px-4 bg-[#8f6b2e]/16 hover:bg-amber-500/30 border border-amber-400/55 text-[#6e4f19] text-xs font-semibold rounded-xl cursor-pointer whitespace-nowrap shrink-0"
             >
               {tr(lang, '立即收获', 'Harvest')}
             </button>
           ) : (
-            <span className="text-xs text-emerald-300/80 tabular-nums shrink-0">
+            <span className="text-xs text-[#24614f]/80 tabular-nums shrink-0">
               {tr(lang, `${state.gardenTurnsLeft} 回合后成熟`, `${state.gardenTurnsLeft}t left`)}
             </span>
           )}
@@ -275,24 +275,24 @@ export const CaveModal: React.FC<CaveModalProps> = ({
 
         {/* Cave Upgrade Section */}
         {caveNext ? (
-          <div className="p-4 border border-white/[0.07] bg-white/[0.02] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-sans">
-            <div className="text-[13px] text-zinc-300">
+          <div className="p-4 border border-[#d3c5ad] bg-[#f3ece0]/75 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 font-sans">
+            <div className="text-[13px] text-[#383128]">
               {tr(lang, '扩建下一级：', 'Next Tier: ')}
-              <span className="text-[#c4b0ff] font-bold">{caveNextName}</span>
+              <span className="text-[#a63a2a] font-bold">{caveNextName}</span>
               {' · '}
               {tr(lang, '需 ', 'Cost: ')}
-              <span className="text-amber-300 font-bold tabular-nums">{caveNext.cost}</span>
+              <span className="text-[#7f5b1d] font-bold tabular-nums">{caveNext.cost}</span>
               {tr(lang, ' 灵石', ' stones')}
             </div>
             <button
               onClick={onUpgradeCave}
-              className="h-9 px-4 bg-white/[0.04] hover:bg-purple-500/20 border border-purple-400/35 text-[#d6c8ff] text-[13px] font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0"
+              className="h-9 px-4 bg-[#ebe2d2] hover:bg-[#4a3560]/14 border border-[#a63a2a]/40 text-[#7d281c] text-[13px] font-medium rounded-xl cursor-pointer whitespace-nowrap shrink-0"
             >
               {tr(lang, '升级洞府', 'Upgrade Cave')}
             </button>
           </div>
         ) : (
-          <p className="text-[13px] text-amber-300 text-center font-sans">
+          <p className="text-[13px] text-[#7f5b1d] text-center font-sans">
             {tr(lang, '洞府已臻至圆满极境。', 'Your cave dwelling is at max level.')}
           </p>
         )}

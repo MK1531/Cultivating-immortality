@@ -2,23 +2,34 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Cinzel", "Space Grotesk", sans-serif;
-  --font-serif: "Noto Serif SC", serif;
-  --color-mythic-bg: #030308;
-  --color-mythic-slate: #090914;
-  --color-mythic-card: #0d0d1e;
-  --color-mythic-border: rgba(168, 138, 255, 0.12);
+  --font-display: "Cinzel", "Noto Serif SC", serif;
+  --font-serif: "Noto Serif SC", Georgia, serif;
+  --color-mythic-bg: #f4efe4;
+  --color-mythic-slate: #efe7d8;
+  --color-mythic-card: #fbf8f1;
+  --color-mythic-border: rgba(88, 72, 48, 0.18);
+  --color-ink: #1f1c17;
+  --color-ink-muted: #5e5344;
+  --color-seal: #a63a2a;
+  --color-jade: #2e6f5e;
+  --color-bronze: #8f6b2e;
 }
 
-/* Custom scrollbars and styling */
+/* Base warm parchment ink-wash canvas */
+html, body {
+  background-color: #f4efe4;
+  color: #1f1c17;
+}
+
+/* Custom ink scrollbars */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(168, 138, 255, 0.2) transparent;
+  scrollbar-color: rgba(88, 72, 48, 0.25) transparent;
 }
 
 ::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -26,41 +37,48 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(168, 138, 255, 0.15);
+  background: rgba(88, 72, 48, 0.22);
   border-radius: 9999px;
-  border: 1px solid transparent;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(168, 138, 255, 0.35);
+  background: rgba(88, 72, 48, 0.42);
 }
 
-/* Spiritual gradient animations */
+/* Subtle paper wash ambient glows */
 @keyframes pulseGlow {
-  0%, 100% { opacity: 0.2; transform: scale(1); }
-  50% { opacity: 0.35; transform: scale(1.05); }
+  0%, 100% { opacity: 0.28; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(1.04); }
 }
 
 .aurora-glow-1 {
-  background: radial-gradient(circle, rgba(168, 138, 255, 0.12) 0%, transparent 60%);
-  animation: pulseGlow 10s ease-in-out infinite alternate;
+  background: radial-gradient(circle, rgba(166, 58, 42, 0.08) 0%, transparent 65%);
+  animation: pulseGlow 12s ease-in-out infinite alternate;
 }
 
 .aurora-glow-2 {
-  background: radial-gradient(circle, rgba(74, 224, 176, 0.08) 0%, transparent 65%);
-  animation: pulseGlow 12s ease-in-out infinite alternate-reverse;
+  background: radial-gradient(circle, rgba(46, 111, 94, 0.09) 0%, transparent 65%);
+  animation: pulseGlow 14s ease-in-out infinite alternate-reverse;
 }
 
 .glow-purple {
-  text-shadow: 0 0 12px rgba(168, 138, 255, 0.6);
+  text-shadow: none;
 }
 
 .glow-green {
-  text-shadow: 0 0 12px rgba(74, 224, 176, 0.6);
+  text-shadow: none;
 }
 
 .glow-gold {
-  text-shadow: 0 0 12px rgba(245, 208, 96, 0.6);
+  text-shadow: none;
+}
+
+/* Subtle ink-wash texture grain overlay for authentic Xuan paper feel */
+.paper-grain {
+  background-image:
+    radial-gradient(ellipse at 18% 12%, rgba(166, 58, 42, 0.04) 0%, transparent 50%),
+    radial-gradient(ellipse at 82% 88%, rgba(46, 111, 94, 0.05) 0%, transparent 52%),
+    radial-gradient(circle at 50% 50%, rgba(255, 252, 245, 0.45) 0%, rgba(235, 226, 208, 0.25) 100%);
 }
 
 @keyframes hitShake {
@@ -76,17 +94,17 @@
 }
 
 @keyframes flashRed {
-  0% { box-shadow: inset 0 0 0 2px rgba(244, 63, 94, 0.7), 0 0 28px rgba(244, 63, 94, 0.35); }
+  0% { box-shadow: inset 0 0 0 2px rgba(166, 58, 42, 0.65), 0 0 20px rgba(166, 58, 42, 0.22); }
   100% { box-shadow: none; }
 }
 
 @keyframes flashGold {
-  0% { box-shadow: inset 0 0 0 2px rgba(251, 191, 36, 0.8), 0 0 32px rgba(251, 191, 36, 0.4); }
+  0% { box-shadow: inset 0 0 0 2px rgba(143, 107, 46, 0.7), 0 0 22px rgba(143, 107, 46, 0.25); }
   100% { box-shadow: none; }
 }
 
 @keyframes flashEmerald {
-  0% { box-shadow: inset 0 0 0 2px rgba(52, 211, 153, 0.7), 0 0 24px rgba(52, 211, 153, 0.3); }
+  0% { box-shadow: inset 0 0 0 2px rgba(46, 111, 94, 0.65), 0 0 20px rgba(46, 111, 94, 0.22); }
   100% { box-shadow: none; }
 }
 
@@ -101,4 +119,3 @@
 .anim-flash-emerald {
   animation: flashEmerald 0.4s ease-out;
 }
-

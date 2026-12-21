@@ -34,6 +34,8 @@ import {
   getEnchantBonus as getEnchantBonusBase,
   getTribWeaponBonus as getTribWeaponBonusBase,
   getKarmaBonus,
+  getAffixTotals,
+  isGearWeakerThanEquipped,
   calcLuck as calcLuckBase,
   calcMaxHp as calcMaxHpBase,
   calcMaxSp as calcMaxSpBase,
@@ -46,6 +48,11 @@ import {
   calcOfflineGains,
   OfflineGainsResult,
 } from './game/stats';
+import { getRootMeta, rollSpiritualRoot, rootTierLabel } from './data/roots';
+import { rollItemAffixes } from './data/affixes';
+import { EXPEDITION_ROUTES, ExpeditionRoute } from './data/expeditions';
+import { AuctionLot } from './data/auction';
+import { EncounterEvent, EncounterChoice, pickRandomEncounter } from './data/encounters';
 import { OfflineModal } from './components/OfflineModal';
 import { ReincarnationModal } from './components/ReincarnationModal';
 import { TowerPanel } from './components/TowerPanel';
@@ -54,6 +61,10 @@ import { InventoryModal } from './components/InventoryModal';
 import { ShopModal } from './components/ShopModal';
 import { CaveModal } from './components/CaveModal';
 import { SectShopModal } from './components/SectShopModal';
+import { EncounterModal } from './components/EncounterModal';
+import { ReforgePanel } from './components/ReforgePanel';
+import { PetExpeditionPanel } from './components/PetExpeditionPanel';
+import { PWAInstallMenuButton, OfflineIndicator } from './components/PWAInstallButton';
 
 interface ActiveBattle {
   name: string;
@@ -80,18 +91,23 @@ export default function App() {
   const [S, setS] = useState<GameState>(() => {
     try {
       const saved = localStorage.getItem('xiuxian_save');
-      return saved ? { ...INITIAL_STATE, ...JSON.parse(saved) } : INITIAL_STATE;
+      const parsed: GameState = saved ? { ...INITIAL_STATE, ...JSON.parse(saved) } : { ...INITIAL_STATE };
+      if (!parsed.spiritualRoot) {
+        parsed.spiritualRoot = rollSpiritualRoot(parsed.reincarnations || 0);
+      }
+      return parsed;
     } catch {
-      return INITIAL_STATE;
+      return { ...INITIAL_STATE, spiritualRoot: rollSpiritualRoot(0) };
     }
   });
 
   const [activeTab, setActiveTab] = useState<'cultivate' | 'sect' | 'alchemy' | 'artifacts' | 'adventure' | 'dao' | 'achievements' | 'companions'>('cultivate');
   const [sectSubTab, setSectSubTab] = useState<'overview' | 'missions' | 'techs'>('overview');
-  const [artifactSubTab, setArtifactSubTab] = useState<'forge' | 'enchant' | 'tribulation'>('forge');
+  const [artifactSubTab, setArtifactSubTab] = useState<'forge' | 'enchant' | 'reforge' | 'tribulation'>('forge');
   const [companionSubTab, setCompanionSubTab] = useState<'relations' | 'pets'>('relations');
   const [adventureSubTab, setAdventureSubTab] = useState<'zones' | 'tower'>('zones');
   const [offlineGains, setOfflineGains] = useState<OfflineGainsResult | null>(null);
+  const [activeEncounter, setActiveEncounter] = useState<EncounterEvent | null>(null);
   const [showReincModal, setShowReincModal] = useState(false);
   const [showSettingsMenu, setShowSettingsMenu] = useState(false);
   const [showResetConfirm, setShowResetConfirm] = useState(false);
@@ -241,6 +257,9 @@ export default function App() {
         } else if (offlineGains) {
           e.preventDefault();
           setOfflineGains(null);
+        } else if (activeEncounter) {
+          e.preventDefault();
+          setActiveEncounter(null);
         } else if (showReincModal) {
           e.preventDefault();
           setShowReincModal(false);
@@ -248,7 +267,7 @@ export default function App() {
           e.preventDefault();
           setActiveModal(null);
         }
-      } else if (e.code === 'Space' && !activeModal && !showReincModal && !offlineGains && !showResetConfirm) {
+      } else if (e.code === 'Space' && !activeModal && !showReincModal && !offlineGains && !showResetConfirm && !activeEncounter) {
         e.preventDefault();
         cmdMeditate();
       }
@@ -852,6 +871,21 @@ export default function App() {
       return;
     }
 
+    // Branching random encounter event (~20% on non-boss floors)
+    if (Math.random() < 0.20) {
+      const ev = pickRandomEncounter();
+      setActiveEncounter(ev);
+      advanceTime({
+        zoneFloor: nextFloor + 1,
+        exploreEnergy: S.exploreEnergy - 15,
+      });
+      addLog(
+        tr(lang, `✧ 秘境奇遇：遭遇【${ev.titleZh}】！`, `✧ Encounter: [${ev.titleEn}]!`),
+        'dao'
+      );
+      return;
+    }
+
     // Standard floor exploration
     let roll = Math.random();
     if (S.activeCompanion === 'hanli' && roll >= 0.50 && roll < 0.60) {
@@ -897,13 +931,28 @@ export default function App() {
     } else if (roll < chestThreshold) {
       const lootList = zone.loot;
       const itemPick = lootList[Math.floor(Math.random() * lootList.length)] || lootList[0];
-      const existing = nextInv.find(x => x.id === itemPick.id);
-      if (existing) existing.qty++;
-      else nextInv.push({ id: itemPick.id, qty: 1 });
-      stoneGain = Math.floor((20 + S.realm * 10 + Math.random() * 35) * (1 + lootBoost * 0.3));
-
-      addLog(`✦ 福至心灵，于青藓暗盒揭开【${itemPick.name}】×1，附带散落灵石 +${stoneGain}。`, 'gold');
-      addFloat(itemPick.name, '#fbbf24');
+      const itemDef = ITEMS.find(x => x.id === itemPick.id);
+      const autoSellRate = S.activeCompanion === 'ziling' ? 0.75 : 0.6;
+      const autoSold = Boolean(S.autoSellWeakGear && itemDef && isGearWeakerThanEquipped(S, itemDef.id));
+      let sellGain = 0;
+      if (autoSold && itemDef) {
+        sellGain = Math.max(1, Math.floor(itemDef.price * autoSellRate));
+        addLog(
+          tr(
+            lang,
+            `✦ 揭开暗盒获【${itemPick.name}】，已自动折售弱装 +${sellGain} 灵石。`,
+            `✦ Found [${itemName(lang, itemPick.id, itemPick.name)}], auto-sold weak gear for +${sellGain} stones.`
+          ),
+          'gold'
+        );
+      } else {
+        const existing = nextInv.find(x => x.id === itemPick.id);
+        if (existing) existing.qty++;
+        else nextInv.push({ id: itemPick.id, qty: 1 });
+        addLog(`✦ 福至心灵，于青藓暗盒揭开【${itemPick.name}】×1，附带散落灵石 +${Math.floor((20 + S.realm * 10 + Math.random() * 35) * (1 + lootBoost * 0.3))}。`, 'gold');
+        addFloat(itemPick.name, '#fbbf24');
+      }
+      stoneGain = Math.floor((20 + S.realm * 10 + Math.random() * 35) * (1 + lootBoost * 0.3)) + sellGain;
       nextFloor++;
     } else {
       stoneGain = Math.floor((zone.stoneRange[0] + Math.random() * (zone.stoneRange[1] - zone.stoneRange[0])) * (1 + S.realm * 0.06));
@@ -933,9 +982,11 @@ export default function App() {
     const petBonus = getPetBonus();
     const dh = getDaoHeartBonus();
     const sectTech = getSectTechBonus();
+    const affix = getAffixTotals(S);
     const critTechBonus = sectTech.effect === 'crit' && sectTech.val ? sectTech.val * 100 : 0;
-    const critChance = ((formBonus.crit || 0) + critTechBonus) / 100 + (dh.critChance || 0);
+    const critChance = ((formBonus.crit || 0) + critTechBonus + affix.crit) / 100 + (dh.critChance || 0);
     const dodgeChance = Math.min(0.45, (formBonus.dodge || 0) / 100 + (petBonus.dodge || 0) + (dh.dodgeBonus || 0));
+    const effectiveEnemyDef = activeBattle.def * Math.max(0.2, 1 - affix.pierce / 100);
     const spCostMult = Math.max(0.5, 1 + (dh.spCostBonus || 0));
     const regenPct = (formBonus.regen || 0) + (S.heartMethods.some(h => h.id === 'hm_life') ? 0.05 : 0);
     const spRegenBonus = (formBonus.spRegen || 0) + (petBonus.spRegen || 0) + (dh.spRegenBonus || 0);
@@ -949,16 +1000,22 @@ export default function App() {
     if (actionId === 'basic') {
       playSound('battle', isMuted);
       const isCrit = Math.random() < critChance;
-      const rawDmg = Math.max(4, myAtk - activeBattle.def * 0.35);
+      const rawDmg = Math.max(4, myAtk - effectiveEnemyDef * 0.35);
       const dmg = Math.floor(rawDmg * (isCrit ? 1.55 : 1) * (0.92 + Math.random() * 0.16));
       nextEnemyHp = Math.max(0, nextEnemyHp - dmg);
+      let lsMsg = '';
+      if (affix.lifesteal > 0) {
+        const healAmt = Math.max(1, Math.floor(dmg * (affix.lifesteal / 100)));
+        nextPlayerHp = Math.min(maxHp, nextPlayerHp + healAmt);
+        lsMsg = tr(lang, `，吸血 +${healAmt}`, `, +${healAmt} HP`);
+      }
       const spBack = Math.min(maxSp - nextPlayerSp, 8);
       nextPlayerSp = Math.min(maxSp, nextPlayerSp + 8);
       newEntries.push({
         text: tr(
           lang,
-          `普攻命中${isCrit ? '（暴击！）' : ''}，造成 ${dmg} 伤害${spBack > 0 ? `，回灵 +${spBack}` : ''}。`,
-          `Basic attack${isCrit ? ' (CRIT!)' : ''} dealt ${dmg} DMG${spBack > 0 ? `, +${spBack} SP` : ''}.`
+          `普攻命中${isCrit ? '（暴击！）' : ''}，造成 ${dmg} 伤害${lsMsg}${spBack > 0 ? `，回灵 +${spBack}` : ''}。`,
+          `Basic attack${isCrit ? ' (CRIT!)' : ''} dealt ${dmg} DMG${lsMsg}${spBack > 0 ? `, +${spBack} SP` : ''}.`
         ),
         tone: 'player',
       });
@@ -1013,13 +1070,14 @@ export default function App() {
           elemMult += 0.25;
         }
         const isCrit = Math.random() < critChance;
-        const baseDmg = Math.max(6, myAtk * (sk.dmgMult || 1.4) * lvMult * elemMult - activeBattle.def * 0.25);
+        const baseDmg = Math.max(6, myAtk * (sk.dmgMult || 1.4) * lvMult * elemMult - effectiveEnemyDef * 0.25);
         const dmg = Math.floor(baseDmg * (isCrit ? 1.5 : 1) * (0.94 + Math.random() * 0.14));
         nextEnemyHp = Math.max(0, nextEnemyHp - dmg);
 
         let drainMsg = '';
-        if (sk.drainPct) {
-          const healAmt = Math.floor(dmg * sk.drainPct);
+        const totalDrain = (sk.drainPct || 0) + affix.lifesteal / 100;
+        if (totalDrain > 0) {
+          const healAmt = Math.max(1, Math.floor(dmg * totalDrain));
           nextPlayerHp = Math.min(maxHp, nextPlayerHp + healAmt);
           drainMsg = tr(lang, `，吸血 +${healAmt}`, `, drained +${healAmt} HP`);
         }
@@ -1090,13 +1148,24 @@ export default function App() {
         return;
       }
 
+      let bossSellGain = 0;
       if (activeBattle.isBoss) {
         if (activeBattle.lootId) {
-          const ex = nextInv.find(i => i.id === activeBattle.lootId);
-          if (ex) ex.qty++;
-          else nextInv.push({ id: activeBattle.lootId, qty: 1 });
-          const lootName = ITEMS.find(x => x.id === activeBattle.lootId)?.name || activeBattle.lootId;
-          addLog(`✦ 拾取首领至宝：【${lootName}】×1！`, 'gold');
+          const lootDef = ITEMS.find(x => x.id === activeBattle.lootId);
+          const autoSellRate = S.activeCompanion === 'ziling' ? 0.75 : 0.6;
+          if (S.autoSellWeakGear && lootDef && isGearWeakerThanEquipped(S, lootDef.id)) {
+            bossSellGain = Math.max(1, Math.floor(lootDef.price * autoSellRate));
+            addLog(
+              tr(lang, `✦ 首领掉落【${lootDef.name}】较弱，已自动售出 +${bossSellGain} 灵石。`, `✦ Boss loot [${itemName(lang, lootDef.id, lootDef.name)}] auto-sold for +${bossSellGain} stones.`),
+              'gold'
+            );
+          } else {
+            const ex = nextInv.find(i => i.id === activeBattle.lootId);
+            if (ex) ex.qty++;
+            else nextInv.push({ id: activeBattle.lootId, qty: 1 });
+            const lootName = lootDef?.name || activeBattle.lootId;
+            addLog(`✦ 拾取首领至宝：【${lootName}】×1！`, 'gold');
+          }
         }
         if (!unlockedDone.includes(`zone_${activeBattle.zoneIdx}`)) {
           unlockedDone.push(`zone_${activeBattle.zoneIdx}`);
@@ -1116,8 +1185,8 @@ export default function App() {
       advanceTime({
         hp: Math.min(maxHp, nextPlayerHp),
         sp: Math.min(maxSp, nextPlayerSp),
-        stones: S.stones + activeBattle.stoneReward,
-        totalStones: S.totalStones + activeBattle.stoneReward,
+        stones: S.stones + activeBattle.stoneReward + bossSellGain,
+        totalStones: S.totalStones + activeBattle.stoneReward + bossSellGain,
         cult: S.cult + cultGain,
         inv: nextInv,
         zoneFloor: nextFloor,
@@ -2781,6 +2850,8 @@ export default function App() {
     const nextInv = INITIAL_STATE.inv.map(i =>
       i.id === 'herb' ? { ...i, qty: startHerbs } : { ...i }
     );
+    const nextRoot = rollSpiritualRoot(nextReinc);
+    const nextRootMeta = getRootMeta(nextRoot);
     playSound('breakthrough', isMuted);
     setActiveBattle(null);
     setAutoBattle(false);
@@ -2796,18 +2867,19 @@ export default function App() {
       karmaPerks: prev.karmaPerks || {},
       karma: nextKarma,
       reincarnations: nextReinc,
+      spiritualRoot: nextRoot,
       lastActiveAt: Date.now(),
     }));
     setShowReincModal(false);
     addLog(
       tr(
         lang,
-        `✦ 第 ${nextReinc} 世轮回重修！获得因果功德 +${earned}，初始灵石 ${startStones}。`,
-        `✦ Reincarnated (#${nextReinc})! Earned +${earned} Karma. Starting stones: ${startStones}.`
+        `✦ 第 ${nextReinc} 世轮回重修！觉醒【${nextRootMeta.nameZh}】（${rootTierLabel(lang, nextRoot.tier)}），因果功德 +${earned}。`,
+        `✦ Reincarnated (#${nextReinc})! Awakened [${nextRootMeta.nameEn}] (${rootTierLabel(lang, nextRoot.tier)}). Earned +${earned} Karma.`
       ),
       'gold'
     );
-    addFloat(`+${earned} ${tr(lang, '功德', 'Karma')}`, '#fbbf24');
+    addFloat(`+${earned} ${tr(lang, '功德', 'Karma')}`, '#a63a2a');
   };
 
   const buyKarmaPerk = (perkId: string) => {
@@ -2829,6 +2901,225 @@ export default function App() {
         `✦ 参悟因果天赋【${perk.name}】升至 Lv.${curLv + 1}！`,
         `✦ Upgraded Karma Perk [${KARMA_PERK_EN[perk.id]?.name || perk.name}] to Lv.${curLv + 1}!`
       ),
+      'gold'
+    );
+  };
+
+  // Branching Realm Encounter Choice Handler
+  const handleEncounterChoice = (choice: EncounterChoice) => {
+    if (choice.costStones && S.stones < choice.costStones) return;
+    const outcome = choice.resolve(S.realm, calcLuck());
+    playSound(outcome.tone === 'danger' ? 'battle' : 'loot', isMuted);
+    setS(prev => {
+      const nextInv = prev.inv.map(x => ({ ...x }));
+      const autoSellRate = prev.activeCompanion === 'ziling' ? 0.75 : 0.6;
+      let bonusStones = 0;
+      (outcome.items || []).forEach(({ id, qty }) => {
+        const def = ITEMS.find(x => x.id === id);
+        if (prev.autoSellWeakGear && def && isGearWeakerThanEquipped(prev, id)) {
+          bonusStones += Math.max(1, Math.floor(def.price * autoSellRate)) * qty;
+          return;
+        }
+        const ex = nextInv.find(x => x.id === id);
+        if (ex) ex.qty += qty;
+        else nextInv.push({ id, qty });
+      });
+      const stoneDelta = (outcome.stones || 0) + bonusStones;
+      const nextMaxHp = calcMaxHpBase(prev);
+      const nextHp = outcome.hpDelta
+        ? Math.max(1, Math.min(nextMaxHp, prev.hp + outcome.hpDelta))
+        : prev.hp;
+      return {
+        ...prev,
+        stones: Math.max(0, prev.stones + stoneDelta),
+        totalStones: prev.totalStones + Math.max(0, stoneDelta),
+        cult: prev.cult + (outcome.cult || 0),
+        hp: nextHp,
+        bone: prev.bone + (outcome.bone || 0),
+        wit: prev.wit + (outcome.wit || 0),
+        luck: prev.luck + (outcome.luck || 0),
+        inv: nextInv,
+      };
+    });
+    addLog(lang === 'en' ? outcome.logEn : outcome.logZh, outcome.tone);
+    setActiveEncounter(null);
+  };
+
+  // Equipment Affix Rerolling (万宝洗炼)
+  const REFORGE_STONE_COST = 120;
+  const REFORGE_ORE_COST = 1;
+  const handleReforgeItem = (itemId: string) => {
+    const ownedOre = S.inv.find(x => x.id === 'ore_star_silver')?.qty || 0;
+    if (S.stones < REFORGE_STONE_COST || ownedOre < REFORGE_ORE_COST) {
+      addLog(
+        tr(lang, `洗炼需 ${REFORGE_STONE_COST} 灵石与星辰银×${REFORGE_ORE_COST}。`, `Reforge requires ${REFORGE_STONE_COST} stones and Star Silver×${REFORGE_ORE_COST}.`),
+        'danger'
+      );
+      return;
+    }
+    const rolled = rollItemAffixes(2);
+    playSound('loot', isMuted);
+    setS(prev => {
+      const nextInv = prev.inv
+        .map(x => (x.id === 'ore_star_silver' ? { ...x, qty: x.qty - REFORGE_ORE_COST } : { ...x }))
+        .filter(x => x.qty > 0);
+      return {
+        ...prev,
+        stones: prev.stones - REFORGE_STONE_COST,
+        inv: nextInv,
+        itemAffixes: { ...(prev.itemAffixes || {}), [itemId]: rolled },
+      };
+    });
+    const def = ITEMS.find(x => x.id === itemId);
+    const label = def ? itemName(lang, def.id, def.name) : itemId;
+    addLog(
+      tr(lang, `✦ 【${label}】洗炼成功，已重铸 ${rolled.length} 条副词条！`, `✦ Reforged [${label}] with ${rolled.length} new affixes!`),
+      'gold'
+    );
+  };
+
+  // Idle Pet Expeditions (灵兽远征)
+  const handleStartExpedition = (petId: string, route: ExpeditionRoute) => {
+    const startTime = Date.now();
+    playSound('click', isMuted);
+    setS(prev => ({
+      ...prev,
+      petExpeditions: [
+        ...(prev.petExpeditions || []).filter(ex => ex.petId !== petId),
+        { petId, routeId: route.id, startTime, endTime: startTime + route.durationMs },
+      ],
+    }));
+    addLog(
+      tr(lang, `◈ 已派遣灵宠前往【${route.nameZh}】远征寻宝。`, `◈ Dispatched pet to [${route.nameEn}].`),
+      'info'
+    );
+  };
+
+  const handleClaimExpedition = (petId: string) => {
+    const ex = (S.petExpeditions || []).find(e => e.petId === petId);
+    if (!ex || Date.now() < ex.endTime) return;
+    const route = EXPEDITION_ROUTES.find(r => r.id === ex.routeId);
+    if (!route) return;
+    const petObj = S.pets.find(p => p.id === petId);
+    const petLv = petObj?.lv || 1;
+    const mult = 1 + (petLv - 1) * 0.1;
+    const stonesWon = Math.floor((route.stonesMin + Math.random() * (route.stonesMax - route.stonesMin)) * mult);
+    const lootWon: { id: string; qty: number }[] = [];
+    route.rewards.forEach(r => {
+      if (Math.random() <= r.chance) {
+        const qty = r.min + Math.floor(Math.random() * (r.max - r.min + 1));
+        lootWon.push({ id: r.id, qty });
+      }
+    });
+    playSound('loot', isMuted);
+    setS(prev => {
+      const nextInv = prev.inv.map(x => ({ ...x }));
+      lootWon.forEach(g => {
+        const found = nextInv.find(x => x.id === g.id);
+        if (found) found.qty += g.qty;
+        else nextInv.push({ id: g.id, qty: g.qty });
+      });
+      return {
+        ...prev,
+        stones: prev.stones + stonesWon,
+        totalStones: prev.totalStones + stonesWon,
+        inv: nextInv,
+        petExpeditions: (prev.petExpeditions || []).filter(e => e.petId !== petId),
+      };
+    });
+    const summary = lootWon
+      .map(g => {
+        const def = ITEMS.find(x => x.id === g.id);
+        return `${def ? itemName(lang, def.id, def.name) : g.id}×${g.qty}`;
+      })
+      .join('、');
+    addLog(
+      tr(
+        lang,
+        `✦ 灵宠自【${route.nameZh}】满载而归！获灵石 +${stonesWon}${summary ? `，以及 ${summary}` : ''}。`,
+        `✦ Pet returned from [${route.nameEn}]! +${stonesWon} stones${summary ? `, ${summary}` : ''}.`
+      ),
+      'gold'
+    );
+    addFloat(`+${stonesWon} ${tr(lang, '灵石', 'Stones')}`, '#8f6b2e');
+  };
+
+  // Market Auction House Handlers
+  const handleBuyAuctionLot = (lot: AuctionLot) => {
+    if ((S.auctionBoughtIds || []).includes(lot.lotId)) return;
+    if (S.stones < lot.bidPrice) {
+      addLog(tr(lang, '灵石不足，无法拍下该珍品。', 'Not enough stones to buy this lot.'), 'danger');
+      return;
+    }
+    playSound('loot', isMuted);
+    setS(prev => {
+      const nextInv = prev.inv.map(x => ({ ...x }));
+      const found = nextInv.find(x => x.id === lot.item.id);
+      if (found) found.qty += lot.qty;
+      else nextInv.push({ id: lot.item.id, qty: lot.qty });
+      return {
+        ...prev,
+        stones: prev.stones - lot.bidPrice,
+        inv: nextInv,
+        auctionBoughtIds: [...(prev.auctionBoughtIds || []).slice(-40), lot.lotId],
+      };
+    });
+    addLog(
+      tr(
+        lang,
+        `✦ 拍卖成交：购得【${lot.item.name}】×${lot.qty}，耗费 ${lot.bidPrice} 灵石。`,
+        `✦ Auction won: [${itemName(lang, lot.item.id, lot.item.name)}]×${lot.qty} for ${lot.bidPrice} stones.`
+      ),
+      'gold'
+    );
+  };
+
+  const handleRefreshAuction = () => {
+    if (S.stones < 50) {
+      addLog(tr(lang, '刷新拍品需 50 灵石。', 'Refreshing auction lots costs 50 stones.'), 'danger');
+      return;
+    }
+    playSound('click', isMuted);
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones - 50,
+      auctionManualSeedOffset: (prev.auctionManualSeedOffset || 0) + 1,
+    }));
+  };
+
+  // Auto-Sell Weak Gear & One-Click Sell Weak Gear
+  const handleToggleAutoSell = () => {
+    playSound('click', isMuted);
+    setS(prev => ({ ...prev, autoSellWeakGear: !prev.autoSellWeakGear }));
+  };
+
+  const handleSellWeakGear = () => {
+    const rate = S.activeCompanion === 'ziling' ? 0.75 : 0.6;
+    let soldCount = 0;
+    let stonesEarned = 0;
+    const nextInv: { id: string; qty: number }[] = [];
+    S.inv.forEach(entry => {
+      const def = ITEMS.find(x => x.id === entry.id);
+      if (def && isGearWeakerThanEquipped(S, entry.id)) {
+        soldCount += entry.qty;
+        stonesEarned += Math.max(1, Math.floor(def.price * rate)) * entry.qty;
+      } else {
+        nextInv.push({ ...entry });
+      }
+    });
+    if (soldCount === 0) {
+      addLog(tr(lang, '囊中暂无低于当前装备的弱装。', 'No weaker gear found to sell.'), 'info');
+      return;
+    }
+    playSound('loot', isMuted);
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones + stonesEarned,
+      totalStones: prev.totalStones + stonesEarned,
+      inv: nextInv,
+    }));
+    addLog(
+      tr(lang, `✦ 一键售出弱装 ${soldCount} 件，获灵石 +${stonesEarned}。`, `✦ Sold ${soldCount} weaker gear item(s) for +${stonesEarned} stones.`),
       'gold'
     );
   };
@@ -3284,9 +3575,10 @@ export default function App() {
 
   const tribWeaponBonus = getTribWeaponBonus();
   const karmaBonus = getKarmaBonus(S);
+  const rootMeta = getRootMeta(S.spiritualRoot);
   const totalInvQty = S.inv.reduce((sum, i) => sum + i.qty, 0);
   const btChancePct = rNext
-    ? Math.min(96, (rNext.baseChance + S.wit * 0.012 + S.btBoost + tribWeaponBonus.btBonus + karmaBonus.btBonus + (S.season === 3 ? 0.03 : 0)) * 100)
+    ? Math.min(96, (rNext.baseChance + S.wit * 0.012 + S.btBoost + tribWeaponBonus.btBonus + karmaBonus.btBonus + rootMeta.btBonus + (S.season === 3 ? 0.03 : 0)) * 100)
     : 100;
   const cultProgressPct = rNext ? Math.min(100, (S.cult / rNext.cult) * 100) : 100;
   const canAttemptBreakthrough = Boolean(rNext && S.cult >= rNext.cult);
@@ -3320,7 +3612,7 @@ export default function App() {
   const getItemDisplayMeta = (item: Item) => getItemDisplayMetaBase(item, lang);
 
   return (
-    <div className="relative h-[100dvh] w-full select-none overflow-hidden font-serif bg-[#05050a] text-zinc-100 flex flex-col">
+    <div className="relative h-[100dvh] w-full select-none overflow-hidden font-serif bg-[#f4efe4] paper-grain text-[#1f1c17] flex flex-col">
 
       {/* Subtle Ambient Aura */}
       <div className="fixed top-0 left-1/4 w-[420px] h-[420px] rounded-full filter blur-[130px] aurora-glow-1 pointer-events-none -z-10 opacity-70" />
@@ -3335,7 +3627,7 @@ export default function App() {
             animate={{ opacity: 1, y: -26, scale: 1.05 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.75, ease: 'easeOut' }}
-            className="fixed z-50 pointer-events-none text-xs font-bold tracking-wider drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)] font-serif"
+            className="fixed z-50 pointer-events-none text-xs font-bold tracking-wider drop-shadow-[0_1px_2px_rgba(244,239,228,0.95)] font-serif"
             style={{ left: `${f.x}%`, top: `${f.y}%`, color: f.color }}
           >
             {f.text}
@@ -3344,18 +3636,18 @@ export default function App() {
       </AnimatePresence>
 
       {/* TOP BAR (Single-Row 3-Zone Header) */}
-      <header className="h-12 lg:h-14 shrink-0 border-b border-white/[0.06] bg-[#080810]/90 backdrop-blur-md px-3 lg:px-7 flex items-center justify-between gap-2 lg:gap-3">
+      <header className="h-12 lg:h-14 shrink-0 border-b border-[#d8ccb7] bg-[#efe7d8]/90 backdrop-blur-md px-3 lg:px-7 flex items-center justify-between gap-2 lg:gap-3">
         {/* Zone 1: Title & Era */}
         <div className="flex items-center gap-2 lg:gap-3.5 min-w-0">
-          <span className="text-base lg:text-xl font-bold tracking-[0.18em] lg:tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-r from-[#b89eff] via-[#e6b3d8] to-[#f5d060] whitespace-nowrap shrink-0">
+          <span className="text-base lg:text-xl font-bold tracking-[0.18em] lg:tracking-[0.25em] text-transparent bg-clip-text bg-gradient-to-r from-[#a63a2a] via-[#6e2e23] to-[#8f6b2e] whitespace-nowrap shrink-0">
             {tr(lang, '修仙', 'Cultivation')}
           </span>
-          <span className="text-zinc-700 hidden sm:inline" aria-hidden="true">·</span>
-          <span className="text-xs text-zinc-400 font-sans tabular-nums whitespace-nowrap hidden sm:inline">
+          <span className="text-[#a99c87] hidden sm:inline" aria-hidden="true">·</span>
+          <span className="text-xs text-[#574d3f] font-sans tabular-nums whitespace-nowrap hidden sm:inline">
             {tr(lang, `开天 ${S.year} 年 · ${['春', '夏', '秋', '冬'][S.season]}`, `Year ${S.year} · ${SEASON_EN[S.season] || 'Spring'}`)}
           </span>
-          <span className="text-zinc-700" aria-hidden="true">·</span>
-          <span className="text-xs font-medium text-[#b89eff] font-sans whitespace-nowrap truncate">
+          <span className="text-[#a99c87]" aria-hidden="true">·</span>
+          <span className="text-xs font-medium text-[#a63a2a] font-sans whitespace-nowrap truncate">
             {realmLabel(lang, S.realm, rCurrent.name)}
           </span>
         </div>
@@ -3364,15 +3656,15 @@ export default function App() {
         <div className="hidden lg:flex items-center gap-2 shrink-0 font-sans">
           <button
             onClick={() => { playSound('click', isMuted); setActiveModal('inventory'); }}
-            className="h-9 px-3.5 rounded-lg border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06] hover:border-indigo-400/40 text-[13px] text-indigo-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 tabular-nums"
+            className="h-9 px-3.5 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 hover:bg-[#e3d9c7] hover:border-indigo-400/40 text-[13px] text-[#343b5e] transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 tabular-nums"
           >
-            <ShoppingBag size={15} className="text-indigo-300" />
+            <ShoppingBag size={15} className="text-[#3e4873]" />
             <span>{tr(lang, '乾坤袋', 'Bag')}</span>
-            <span className="text-xs text-zinc-400">({totalInvQty})</span>
+            <span className="text-xs text-[#574d3f]">({totalInvQty})</span>
           </button>
           <button
             onClick={() => { playSound('click', isMuted); setActiveModal('shop'); }}
-            className="h-9 px-3.5 rounded-lg border border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06] hover:border-amber-400/40 text-[13px] text-amber-200 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="h-9 px-3.5 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 hover:bg-[#e3d9c7] hover:border-amber-400/40 text-[13px] text-[#6e4f19] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {tr(lang, '万宝坊市', 'Market')}
           </button>
@@ -3380,13 +3672,13 @@ export default function App() {
             onClick={() => { playSound('click', isMuted); setActiveModal('formations'); }}
             className={`h-9 px-3.5 rounded-lg border text-[13px] transition-all whitespace-nowrap shrink-0 cursor-pointer flex items-center gap-1.5 tabular-nums ${
               activeSynergies.length > 0
-                ? 'border-amber-400/50 bg-amber-500/10 text-amber-200 shadow-[0_0_12px_rgba(251,191,36,0.18)] hover:border-amber-300'
-                : 'border-white/[0.08] bg-white/[0.02] hover:bg-white/[0.06] hover:border-purple-400/40 text-zinc-300'
+                ? 'border-amber-400/50 bg-[#8f6b2e]/10 text-[#6e4f19] shadow-[0_0_12px_rgba(251,191,36,0.18)] hover:border-amber-300'
+                : 'border-[#cfc0a7] bg-[#f3ece0]/75 hover:bg-[#e3d9c7] hover:border-[#a63a2a]/45 text-[#383128]'
             }`}
             title={activeSynergyNames.length > 0 ? `已激活连携: ${activeSynergyNames.join('、')}` : tr(lang, '打开守护阵盘', 'Open Formations')}
           >
             <span>{tr(lang, '守护阵盘', 'Arrays')}</span>
-            <span className="text-xs text-zinc-400">
+            <span className="text-xs text-[#574d3f]">
               {S.activeFormations.length}/{FORMATIONS.length}
               {activeSynergies.length > 0 ? ` · ${tr(lang, '连携', 'Syn')}${activeSynergies.length}` : ''}
             </span>
@@ -3395,27 +3687,27 @@ export default function App() {
 
         {/* Zone 3: System Actions & Mobile Stone Readout */}
         <div className="flex items-center gap-1.5 shrink-0 font-sans">
-          <span className="lg:hidden text-xs font-semibold text-amber-300 tabular-nums mr-0.5">
+          <span className="lg:hidden text-xs font-semibold text-[#7f5b1d] tabular-nums mr-0.5">
             {S.stones}{tr(lang, ' 石', '')}
           </span>
           <button
             onClick={() => { playSound('click', isMuted); setShowReincModal(true); }}
             className={`h-8 px-2.5 lg:h-9 lg:px-3 rounded-lg border flex items-center gap-1 transition-colors cursor-pointer text-xs font-medium whitespace-nowrap ${
               S.realm >= 18
-                ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                : 'border-white/[0.1] hover:border-amber-400/40 hover:bg-amber-500/10 text-zinc-200 hover:text-amber-200'
+                ? 'border-amber-400/50 bg-[#8f6b2e]/14 text-[#6e4f19] hover:bg-amber-500/25'
+                : 'border-[#c7b79c] hover:border-amber-400/40 hover:bg-[#8f6b2e]/10 text-[#26211b] hover:text-[#6e4f19]'
             }`}
             title={tr(lang, '轮回转世与因果天赋', 'Reincarnation & Karma Perks')}
           >
             <RefreshCw size={13} />
             <span className="hidden sm:inline">{tr(lang, '轮回', 'Karma')}</span>
             {(S.karma || 0) > 0 && (
-              <span className="text-xs tabular-nums text-amber-300">{S.karma}</span>
+              <span className="text-xs tabular-nums text-[#7f5b1d]">{S.karma}</span>
             )}
           </button>
           <button
             onClick={toggleLang}
-            className="h-8 px-2.5 lg:h-9 lg:px-2.5 rounded-lg border border-white/[0.1] hover:border-purple-400/40 hover:bg-purple-500/10 flex items-center gap-1 text-zinc-200 hover:text-purple-200 transition-colors cursor-pointer text-xs font-medium whitespace-nowrap"
+            className="h-8 px-2.5 lg:h-9 lg:px-2.5 rounded-lg border border-[#c7b79c] hover:border-[#a63a2a]/45 hover:bg-[#4a3560]/10 flex items-center gap-1 text-[#26211b] hover:text-[#4a3261] transition-colors cursor-pointer text-xs font-medium whitespace-nowrap"
             title={tr(lang, 'Switch to English', '切换为中文')}
           >
             <Globe size={13} />
@@ -3429,8 +3721,8 @@ export default function App() {
               onClick={() => { playSound('click', isMuted); setShowSettingsMenu(prev => !prev); }}
               className={`h-8 w-8 lg:h-9 lg:w-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
                 showSettingsMenu
-                  ? 'border-purple-400/50 bg-purple-500/15 text-zinc-100'
-                  : 'border-white/[0.1] hover:border-white/25 hover:bg-white/[0.06] text-zinc-300 hover:text-zinc-100'
+                  ? 'border-[#a63a2a]/55 bg-[#4a3560]/12 text-[#1f1c17]'
+                  : 'border-[#c7b79c] hover:border-[#a89575] hover:bg-[#e3d9c7] text-[#383128] hover:text-[#1f1c17]'
               }`}
               aria-label={tr(lang, '设置与存档', 'Settings & Save')}
               title={tr(lang, '设置与存档', 'Settings & Save')}
@@ -3445,37 +3737,38 @@ export default function App() {
                   animate={{ opacity: 1, y: 0, scale: 1 }}
                   exit={{ opacity: 0, y: 4, scale: 0.96 }}
                   transition={{ duration: 0.14 }}
-                  className="absolute right-0 mt-2 w-48 rounded-xl border border-white/12 bg-[#0d0d18] shadow-[0_18px_50px_rgba(0,0,0,0.85)] py-1.5 z-40"
+                  className="absolute right-0 mt-2 w-48 rounded-xl border border-[#c1b094] bg-[#fbf8f1] shadow-[0_18px_48px_rgba(30,24,16,0.18)] py-1.5 z-40"
                 >
                   <button
                     type="button"
                     onClick={() => setIsMuted(prev => !prev)}
-                    className="w-full px-3.5 py-2.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    className="w-full px-3.5 py-2.5 text-left text-xs text-[#26211b] hover:bg-[#e3d9c7] flex items-center gap-2.5 cursor-pointer transition-colors"
                   >
-                    {isMuted ? <VolumeX size={14} className="text-zinc-400" /> : <Volume2 size={14} className="text-purple-300" />}
+                    {isMuted ? <VolumeX size={14} className="text-[#574d3f]" /> : <Volume2 size={14} className="text-[#583b73]" />}
                     <span>{isMuted ? tr(lang, '开启音效', 'Unmute Audio') : tr(lang, '关闭音效', 'Mute Audio')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => { setShowSettingsMenu(false); openBackupModal(); }}
-                    className="w-full px-3.5 py-2.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    className="w-full px-3.5 py-2.5 text-left text-xs text-[#26211b] hover:bg-[#e3d9c7] flex items-center gap-2.5 cursor-pointer transition-colors"
                   >
-                    <ArrowLeftRight size={14} className="text-amber-300" />
+                    <ArrowLeftRight size={14} className="text-[#7f5b1d]" />
                     <span>{tr(lang, '导入 / 导出存档', 'Export / Import Save')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => { setShowSettingsMenu(false); manualSave(); }}
-                    className="w-full px-3.5 py-2.5 text-left text-xs text-zinc-200 hover:bg-white/[0.06] flex items-center gap-2.5 cursor-pointer transition-colors"
+                    className="w-full px-3.5 py-2.5 text-left text-xs text-[#26211b] hover:bg-[#e3d9c7] flex items-center gap-2.5 cursor-pointer transition-colors"
                   >
-                    <Save size={14} className="text-sky-300" />
+                    <Save size={14} className="text-[#20596c]" />
                     <span>{tr(lang, '立即保存进度', 'Save Progress')}</span>
                   </button>
-                  <div className="my-1 border-t border-white/[0.08]" />
+                  <PWAInstallMenuButton lang={lang} onInstalled={() => setShowSettingsMenu(false)} />
+                  <div className="my-1 border-t border-[#cfc0a7]" />
                   <button
                     type="button"
                     onClick={hardReset}
-                    className="w-full px-3.5 py-2.5 text-left text-xs text-rose-400 hover:bg-rose-500/10 flex items-center gap-2.5 cursor-pointer transition-colors"
+                    className="w-full px-3.5 py-2.5 text-left text-xs text-[#a63a2a] hover:bg-[#a63a2a]/10 flex items-center gap-2.5 cursor-pointer transition-colors"
                   >
                     <Trash2 size={14} />
                     <span>{tr(lang, '重置存档', 'Reset Save')}</span>
@@ -3493,16 +3786,16 @@ export default function App() {
         {/* LEFT COLUMN: CULTIVATOR STATUS SHEET */}
         <aside className={`${
           mobilePane === 'status' ? 'flex flex-1 min-h-0 overflow-hidden' : 'hidden'
-        } lg:flex lg:flex-none w-full lg:w-[310px] xl:w-[330px] shrink-0 lg:border-r border-white/[0.06] bg-[#080811]/70 px-4 py-3.5 lg:px-5 lg:py-4 flex-col justify-between lg:justify-start gap-3 lg:gap-4 lg:overflow-y-auto`}>
+        } lg:flex lg:flex-none w-full lg:w-[310px] xl:w-[330px] shrink-0 lg:border-r border-[#d8ccb7] bg-[#efe7d8]/70 px-4 py-3.5 lg:px-5 lg:py-4 flex-col justify-between lg:justify-start gap-3 lg:gap-4 lg:overflow-y-auto`}>
           {/* Cultivator Header */}
-          <div className="flex items-center justify-between gap-2.5 pb-3.5 border-b border-white/[0.05]">
+          <div className="flex items-center justify-between gap-2.5 pb-3.5 border-b border-[#ded3bf]">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-full bg-purple-500/10 border border-purple-400/25 flex items-center justify-center shrink-0">
-                <User size={19} className="text-[#b89eff]" />
+              <div className="w-11 h-11 rounded-full bg-[#4a3560]/10 border border-purple-400/25 flex items-center justify-center shrink-0">
+                <User size={19} className="text-[#a63a2a]" />
               </div>
               <div className="min-w-0">
-                <div className="text-sm font-bold text-[#c4b0ff] tracking-wider truncate">{realmLabel(lang, S.realm, rCurrent.name)}</div>
-                <div className="text-xs text-zinc-500 font-sans truncate mt-0.5">
+                <div className="text-sm font-bold text-[#a63a2a] tracking-wider truncate">{realmLabel(lang, S.realm, rCurrent.name)}</div>
+                <div className="text-xs text-[#6b5f4f] font-sans truncate mt-0.5">
                   {S.sect
                     ? `${lang === 'en' ? (SECT_EN[S.sect]?.name || currentSect?.name || 'Sect') : (currentSect?.name || '仙门')} · ${lang === 'en' ? (SECT_RANK_EN[S.sectRank] || 'Disciple') : ['弟子', '执事', '长老', '宗主'][S.sectRank]}`
                     : tr(lang, '散修道友', 'Rogue Cultivator')}
@@ -3510,19 +3803,34 @@ export default function App() {
               </div>
             </div>
             <div className="text-right shrink-0 font-sans">
-              <div className="text-[11px] text-zinc-500">{tr(lang, '灵石', 'Stones')}</div>
-              <div className="text-sm font-bold text-amber-300 tabular-nums">{S.stones}</div>
+              <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '灵石', 'Stones')}</div>
+              <div className="text-sm font-bold text-[#7f5b1d] tabular-nums">{S.stones}</div>
             </div>
+          </div>
+
+          {/* Spiritual Root Readout */}
+          <div className="flex items-center justify-between gap-2 -mt-1.5 px-2.5 py-1.5 rounded-lg bg-[#e9dfd0]/80 border border-[#d6c9b2] text-xs font-sans">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="w-5 h-5 rounded bg-[#a63a2a] text-[#faf5eb] font-serif font-bold text-[11px] flex items-center justify-center shrink-0">
+                {rootMeta.sealChar}
+              </span>
+              <span className="truncate font-semibold text-[#2a241d]">
+                {lang === 'en' ? rootMeta.nameEn : rootMeta.nameZh}
+              </span>
+            </div>
+            <span className="text-[11px] text-[#2e6f5e] font-semibold tabular-nums shrink-0">
+              {rootTierLabel(lang, rootMeta.tier)} · ×{rootMeta.cultMult.toFixed(2)}
+            </span>
           </div>
 
           {/* 4 Vital Progress Bars (2x2 compact on mobile, stacked on desktop) */}
           <div className="grid grid-cols-2 lg:grid-cols-1 gap-x-4 gap-y-2.5 lg:gap-0 lg:space-y-3 font-sans">
             <div>
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-zinc-400">{tr(lang, '气血', 'HP')}</span>
-                <span className="text-rose-300 font-medium tabular-nums">{S.hp} / {calcMaxHp()}</span>
+                <span className="text-[#574d3f]">{tr(lang, '气血', 'HP')}</span>
+                <span className="text-[#942f21] font-medium tabular-nums">{S.hp} / {calcMaxHp()}</span>
               </div>
-              <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
+              <div className="h-2 rounded-full bg-[#e7dece] overflow-hidden">
                 <div
                   className="h-full bg-rose-500 rounded-full transition-all duration-300"
                   style={{ width: `${Math.min(100, (S.hp / calcMaxHp()) * 100)}%` }}
@@ -3532,10 +3840,10 @@ export default function App() {
 
             <div>
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-zinc-400">{tr(lang, '灵力', 'SP')}</span>
-                <span className="text-cyan-300 font-medium tabular-nums">{S.sp} / {calcMaxSp()}</span>
+                <span className="text-[#574d3f]">{tr(lang, '灵力', 'SP')}</span>
+                <span className="text-[#1f5c6b] font-medium tabular-nums">{S.sp} / {calcMaxSp()}</span>
               </div>
-              <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
+              <div className="h-2 rounded-full bg-[#e7dece] overflow-hidden">
                 <div
                   className="h-full bg-cyan-500 rounded-full transition-all duration-300"
                   style={{ width: `${Math.min(100, (S.sp / calcMaxSp()) * 100)}%` }}
@@ -3545,10 +3853,10 @@ export default function App() {
 
             <div>
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-zinc-300">{tr(lang, '神识体力', 'Energy')}</span>
-                <span className="text-amber-300 font-medium tabular-nums">{S.exploreEnergy} / {S.maxExploreEnergy}</span>
+                <span className="text-[#383128]">{tr(lang, '神识体力', 'Energy')}</span>
+                <span className="text-[#7f5b1d] font-medium tabular-nums">{S.exploreEnergy} / {S.maxExploreEnergy}</span>
               </div>
-              <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+              <div className="h-2 rounded-full bg-[#e3d9c7] overflow-hidden">
                 <div
                   className="h-full bg-amber-400 rounded-full transition-all duration-300"
                   style={{ width: `${Math.min(100, (S.exploreEnergy / S.maxExploreEnergy) * 100)}%` }}
@@ -3558,14 +3866,14 @@ export default function App() {
 
             <div>
               <div className="flex justify-between text-xs mb-1.5">
-                <span className="text-zinc-300">{tr(lang, '境界修为', 'Cultivation')}</span>
-                <span className="text-[#c4b0ff] font-medium tabular-nums">
+                <span className="text-[#383128]">{tr(lang, '境界修为', 'Cultivation')}</span>
+                <span className="text-[#a63a2a] font-medium tabular-nums">
                   {rNext ? `${S.cult} / ${rNext.cult}` : tr(lang, '圆满极境', 'Max Realm')}
                 </span>
               </div>
-              <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+              <div className="h-2 rounded-full bg-[#e3d9c7] overflow-hidden">
                 <div
-                  className="h-full bg-gradient-to-r from-[#9d7dff] to-[#e8a8d8] rounded-full transition-all duration-300"
+                  className="h-full bg-gradient-to-r from-[#2e6f5e] to-[#8f6b2e] rounded-full transition-all duration-300"
                   style={{ width: `${cultProgressPct}%` }}
                 />
               </div>
@@ -3573,22 +3881,22 @@ export default function App() {
           </div>
 
           {/* 2-Column Core Attribute Grid */}
-          <div className="pt-3.5 border-t border-white/[0.06] grid grid-cols-2 gap-x-4 gap-y-2.5 font-sans text-xs">
+          <div className="pt-3.5 border-t border-[#d8ccb7] grid grid-cols-2 gap-x-4 gap-y-2.5 font-sans text-xs">
             <div className="flex items-center justify-between">
-              <span className="text-zinc-400">{tr(lang, '根骨', 'Bone')}</span>
-              <span className="text-zinc-100 font-medium tabular-nums">{S.bone}</span>
+              <span className="text-[#574d3f]">{tr(lang, '根骨', 'Bone')}</span>
+              <span className="text-[#1f1c17] font-medium tabular-nums">{S.bone}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-zinc-400">{tr(lang, '悟性', 'Wit')}</span>
-              <span className="text-zinc-100 font-medium tabular-nums">{S.wit}</span>
+              <span className="text-[#574d3f]">{tr(lang, '悟性', 'Wit')}</span>
+              <span className="text-[#1f1c17] font-medium tabular-nums">{S.wit}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-zinc-400">{tr(lang, '气运', 'Luck')}</span>
+              <span className="text-[#574d3f]">{tr(lang, '气运', 'Luck')}</span>
               <div className="flex items-center gap-1">
-                <span className="text-amber-300 font-medium tabular-nums">{calcLuck()}</span>
+                <span className="text-[#7f5b1d] font-medium tabular-nums">{calcLuck()}</span>
                 {(synergyBonusTotals.luck || 0) > 0 && (
                   <span
-                    className="text-[11px] text-amber-300 bg-amber-500/15 border border-amber-400/40 px-1 rounded leading-tight tabular-nums"
+                    className="text-[11px] text-[#7f5b1d] bg-[#8f6b2e]/14 border border-amber-400/40 px-1 rounded leading-tight tabular-nums"
                     title={tr(lang, `阵法连携气运加成: +${synergyBonusTotals.luck}`, `Array Synergy Luck Bonus: +${synergyBonusTotals.luck}`)}
                   >
                     ☯+{synergyBonusTotals.luck}
@@ -3597,12 +3905,12 @@ export default function App() {
               </div>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-zinc-400">{tr(lang, '效率', 'Speed')}</span>
+              <span className="text-[#574d3f]">{tr(lang, '效率', 'Speed')}</span>
               <div className="flex items-center gap-1">
-                <span className="text-purple-300 font-medium tabular-nums">+{(calcEff() * 100).toFixed(0)}%</span>
+                <span className="text-[#583b73] font-medium tabular-nums">+{(calcEff() * 100).toFixed(0)}%</span>
                 {(synergyBonusTotals.cultEff || 0) > 0 && (
                   <span
-                    className="text-[11px] text-amber-300 bg-amber-500/15 border border-amber-400/40 px-1 rounded leading-tight tabular-nums"
+                    className="text-[11px] text-[#7f5b1d] bg-[#8f6b2e]/14 border border-amber-400/40 px-1 rounded leading-tight tabular-nums"
                     title={tr(lang, `阵法连携修炼效率加成: +${((synergyBonusTotals.cultEff || 0) * 100).toFixed(0)}%`, `Array Synergy Speed Bonus: +${((synergyBonusTotals.cultEff || 0) * 100).toFixed(0)}%`)}
                   >
                     ☯+{((synergyBonusTotals.cultEff || 0) * 100).toFixed(0)}%
@@ -3611,13 +3919,13 @@ export default function App() {
               </div>
             </div>
 
-            <div className="col-span-1 lg:col-span-2 flex items-center justify-between pt-2 border-t border-white/[0.05]">
-              <span className="text-zinc-400">{tr(lang, '太初攻击', 'Attack')}</span>
+            <div className="col-span-1 lg:col-span-2 flex items-center justify-between pt-2 border-t border-[#ded3bf]">
+              <span className="text-[#574d3f]">{tr(lang, '太初攻击', 'Attack')}</span>
               <div className="flex items-center gap-1.5">
-                <span className="text-sm text-rose-400 font-semibold tabular-nums">{calcAtk()}</span>
+                <span className="text-sm text-[#a63a2a] font-semibold tabular-nums">{calcAtk()}</span>
                 {((synergyBonusTotals.atkPct || 0) + (synergyBonusTotals.all || 0)) > 0 && (
                   <span
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-400/40 rounded text-[11px] leading-none tabular-nums"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-[#8f6b2e]/14 text-[#7f5b1d] border border-amber-400/40 rounded text-[11px] leading-none tabular-nums"
                     title={tr(lang, `阵法连携攻击加成: +${(((synergyBonusTotals.atkPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`, `Array Synergy ATK Bonus: +${(((synergyBonusTotals.atkPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`)}
                   >
                     <span>☯</span>
@@ -3628,7 +3936,7 @@ export default function App() {
                   <motion.span
                     initial={{ opacity: 0, scale: 0.85 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-rose-500/10 text-rose-300 border border-rose-500/25 rounded text-[11px] leading-none tabular-nums"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-[#a63a2a]/10 text-[#942f21] border border-rose-500/25 rounded text-[11px] leading-none tabular-nums"
                     title={tr(lang, `战宠【${activePetType.name}】加攻: +${((getPetBonus().atkPct || getPetBonus().all || getPetBonus().fireDmgPet || 0) * 100).toFixed(0)}%`, `Pet [${PET_EN[activePetType.id]?.name || activePetType.name}] ATK Bonus: +${((getPetBonus().atkPct || getPetBonus().all || getPetBonus().fireDmgPet || 0) * 100).toFixed(0)}%`)}
                   >
                     <span>{activePetType.icon}</span>
@@ -3641,13 +3949,13 @@ export default function App() {
               </div>
             </div>
 
-            <div className="col-span-1 lg:col-span-2 flex items-center justify-between pt-2 lg:pt-0 border-t lg:border-t-0 border-white/[0.05]">
-              <span className="text-zinc-400">{tr(lang, '九玄防御', 'Defense')}</span>
+            <div className="col-span-1 lg:col-span-2 flex items-center justify-between pt-2 lg:pt-0 border-t lg:border-t-0 border-[#ded3bf]">
+              <span className="text-[#574d3f]">{tr(lang, '九玄防御', 'Defense')}</span>
               <div className="flex items-center gap-1.5">
-                <span className="text-sm text-emerald-400 font-semibold tabular-nums">{calcDef()}</span>
+                <span className="text-sm text-[#2e6f5e] font-semibold tabular-nums">{calcDef()}</span>
                 {((synergyBonusTotals.defPct || 0) + (synergyBonusTotals.all || 0)) > 0 && (
                   <span
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-amber-500/15 text-amber-300 border border-amber-400/40 rounded text-[11px] leading-none tabular-nums"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-[#8f6b2e]/14 text-[#7f5b1d] border border-amber-400/40 rounded text-[11px] leading-none tabular-nums"
                     title={tr(lang, `阵法连携防御加成: +${(((synergyBonusTotals.defPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`, `Array Synergy DEF Bonus: +${(((synergyBonusTotals.defPct || 0) + (synergyBonusTotals.all || 0)) * 100).toFixed(0)}%`)}
                   >
                     <span>☯</span>
@@ -3658,7 +3966,7 @@ export default function App() {
                   <motion.span
                     initial={{ opacity: 0, scale: 0.85 }}
                     animate={{ opacity: 1, scale: 1 }}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 rounded text-[11px] leading-none tabular-nums"
+                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 bg-[#2e6f5e]/10 text-[#24614f] border border-emerald-500/25 rounded text-[11px] leading-none tabular-nums"
                     title={tr(lang, `战宠【${activePetType.name}】加防/辅: +${((getPetBonus().defPct || getPetBonus().all || getPetBonus().dodge || getPetBonus().spRegen || 0) * 100).toFixed(0)}%`, `Pet [${PET_EN[activePetType.id]?.name || activePetType.name}] Support Bonus: +${((getPetBonus().defPct || getPetBonus().all || getPetBonus().dodge || getPetBonus().spRegen || 0) * 100).toFixed(0)}%`)}
                   >
                     <span>{activePetType.icon}</span>
@@ -3673,8 +3981,8 @@ export default function App() {
           </div>
 
           {/* Slotted Equipment & Active Companions/Formations */}
-          <div className="pt-2.5 lg:pt-3.5 border-t border-white/[0.05] space-y-2 font-sans text-xs">
-            <div className="text-[11px] text-zinc-500 tracking-wider">{tr(lang, '装备与随行', 'Gear & Allies')}</div>
+          <div className="pt-2.5 lg:pt-3.5 border-t border-[#ded3bf] space-y-2 font-sans text-xs">
+            <div className="text-[11px] text-[#6b5f4f] tracking-wider">{tr(lang, '装备与随行', 'Gear & Allies')}</div>
             <div className="grid grid-cols-2 lg:grid-cols-1 gap-x-4 gap-y-1.5 lg:gap-0 lg:space-y-2">
               {([
                 { slot: 'weapon' as const, label: tr(lang, '武器', 'Weapon'), fallback: tr(lang, '未装备', 'Empty') },
@@ -3688,18 +3996,18 @@ export default function App() {
                 const ench = eqId ? S.enchantSlots[eqId] : null;
                 return (
                   <div key={slot} className="flex items-center justify-between gap-2 group">
-                    <span className="text-zinc-500 shrink-0">{label}</span>
+                    <span className="text-[#6b5f4f] shrink-0">{label}</span>
                     <div className="flex items-center gap-1 min-w-0">
-                      <span className={`truncate ${eqItem ? 'text-zinc-200' : 'text-zinc-600'}`} title={ench ? `${tr(lang, '铭纹', 'Ench')}: ${ench.type}+${ench.bonus}` : undefined}>
+                      <span className={`truncate ${eqItem ? 'text-[#26211b]' : 'text-[#7d705e]'}`} title={ench ? `${tr(lang, '铭纹', 'Ench')}: ${ench.type}+${ench.bonus}` : undefined}>
                         {eqItem ? `${itemName(lang, eqItem.id, eqItem.name)}${eqLv > 0 ? ` +${eqLv}` : ''}` : fallback}
                       </span>
                       {ench && (
-                        <span className="text-[10px] text-purple-300/90 shrink-0">{tr(lang, '纹', 'E')}</span>
+                        <span className="text-[10px] text-[#583b73]/90 shrink-0">{tr(lang, '纹', 'E')}</span>
                       )}
                       {eqItem && (
                         <button
                           onClick={() => unequipItem(slot)}
-                          className="text-[11px] text-rose-400 lg:opacity-0 lg:group-hover:opacity-100 transition-opacity hover:text-rose-300 cursor-pointer shrink-0"
+                          className="text-[11px] text-[#a63a2a] lg:opacity-0 lg:group-hover:opacity-100 transition-opacity hover:text-[#942f21] cursor-pointer shrink-0"
                         >
                           {tr(lang, '卸下', 'Off')}
                         </button>
@@ -3710,18 +4018,18 @@ export default function App() {
               })}
             </div>
 
-            <div className="pt-2 mt-2 border-t border-white/[0.04] grid grid-cols-2 lg:grid-cols-1 gap-x-4 gap-y-1.5 lg:gap-0 lg:space-y-1.5 text-xs">
+            <div className="pt-2 mt-2 border-t border-[#e3d9c7] grid grid-cols-2 lg:grid-cols-1 gap-x-4 gap-y-1.5 lg:gap-0 lg:space-y-1.5 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-zinc-500 shrink-0">{tr(lang, '洞府', 'Cave')}</span>
-                <span className="text-amber-300 truncate tabular-nums">
+                <span className="text-[#6b5f4f] shrink-0">{tr(lang, '洞府', 'Cave')}</span>
+                <span className="text-[#7f5b1d] truncate tabular-nums">
                   {lang === 'en' ? (CAVE_EN[S.caveLv] || caveCurrent.name) : caveCurrent.name}
                   {S.seclusion?.active ? ` · ${tr(lang, '闭关', 'Secl')} ${formatCountdown(S.seclusion.endTime - nowMs)}` : ''}
                 </span>
               </div>
               {S.activeCompanion && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 shrink-0">{tr(lang, '随行', 'Ally')}</span>
-                  <span className="text-amber-200 truncate">
+                  <span className="text-[#6b5f4f] shrink-0">{tr(lang, '随行', 'Ally')}</span>
+                  <span className="text-[#6e4f19] truncate">
                     {lang === 'en'
                       ? (RELATION_EN[S.activeCompanion]?.name || (S.relations || DEFAULT_RELATIONS).find(r => r.id === S.activeCompanion)?.name)
                       : (S.relations || DEFAULT_RELATIONS).find(r => r.id === S.activeCompanion)?.name}
@@ -3730,16 +4038,16 @@ export default function App() {
               )}
               {activePetType && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 shrink-0">{tr(lang, '战宠', 'Pet')}</span>
-                  <span className="text-purple-300 truncate">
+                  <span className="text-[#6b5f4f] shrink-0">{tr(lang, '战宠', 'Pet')}</span>
+                  <span className="text-[#583b73] truncate">
                     {activePetType.icon} {lang === 'en' ? (PET_EN[activePetType.id]?.name || activePetType.name) : activePetType.name}
                   </span>
                 </div>
               )}
               {activeFormTitles.length > 0 && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-zinc-500 shrink-0">{tr(lang, '阵盘', 'Arrays')}</span>
-                  <span className={`truncate ${activeSynergies.length > 0 ? 'text-amber-300' : 'text-zinc-400'}`}>
+                  <span className="text-[#6b5f4f] shrink-0">{tr(lang, '阵盘', 'Arrays')}</span>
+                  <span className={`truncate ${activeSynergies.length > 0 ? 'text-[#7f5b1d]' : 'text-[#574d3f]'}`}>
                     {activeFormTitles.length}{tr(lang, '座', ' on')}{activeSynergies.length > 0 ? ` · ${activeSynergies.length}${tr(lang, '连携', ' syn')}` : ''}
                   </span>
                 </div>
@@ -3751,9 +4059,9 @@ export default function App() {
         {/* CENTER WORKSPACE: NAVIGATION TABS + STREAMLINED SYSTEM VIEWS */}
         <main className={`${
           mobilePane === 'play' ? 'flex' : 'hidden'
-        } lg:flex flex-1 flex-col min-w-0 min-h-0 bg-[#05050a]`}>
+        } lg:flex flex-1 flex-col min-w-0 min-h-0 bg-[#f4efe4]`}>
           {/* Primary Tab Strip (horizontally scrollable on narrow mobile, clean flex row on desktop) */}
-          <nav className="h-11 lg:h-12 shrink-0 border-b border-white/[0.06] bg-[#07070f] px-2 sm:px-4 lg:px-7 flex items-center gap-0.5 lg:gap-1.5 overflow-x-auto">
+          <nav className="h-11 lg:h-12 shrink-0 border-b border-[#d8ccb7] bg-[#ebe2d2] px-2 sm:px-4 lg:px-7 flex items-center gap-0.5 lg:gap-1.5 overflow-x-auto">
             {([
               { key: 'cultivate', label: tr(lang, '修炼', 'Cult'), alert: canAttemptBreakthrough },
               { key: 'sect', label: tr(lang, '宗门', 'Sect'), alert: false },
@@ -3770,7 +4078,7 @@ export default function App() {
                   key={tab.key}
                   onClick={() => { playSound('click', isMuted); setActiveTab(tab.key); }}
                   className={`relative h-11 lg:h-12 px-3 lg:px-3.5 text-xs sm:text-[13px] lg:text-sm font-medium tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center gap-1 ${
-                    isActive ? 'text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'
+                    isActive ? 'text-[#1f1c17]' : 'text-[#574d3f] hover:text-[#26211b]'
                   }`}
                 >
                   <span>{tab.label}</span>
@@ -3784,7 +4092,7 @@ export default function App() {
                     <motion.div
                       layoutId="primaryNavUnderline"
                       transition={{ duration: 0.18 }}
-                      className="absolute bottom-0 left-2 right-2 lg:left-2.5 lg:right-2.5 h-0.5 bg-[#a88aff] rounded-full"
+                      className="absolute bottom-0 left-2 right-2 lg:left-2.5 lg:right-2.5 h-0.5 bg-[#a63a2a] rounded-full"
                     />
                   )}
                 </button>
@@ -3799,7 +4107,7 @@ export default function App() {
             {activeTab === 'cultivate' && (
               <div className="max-w-5xl w-full mx-auto space-y-3.5 lg:space-y-6">
                 {/* Mobile Sub-Screen Selector */}
-                <div className="lg:hidden grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.06] font-sans">
+                <div className="lg:hidden grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#ebe2d2] border border-[#d8ccb7] font-sans">
                   {([
                     { key: 'meditate', label: tr(lang, '打坐破境', 'Meditate') },
                     { key: 'affairs', label: tr(lang, '洞府事务', 'Cave') },
@@ -3811,8 +4119,8 @@ export default function App() {
                       onClick={() => { playSound('click', isMuted); setCultivateMobileSub(sub.key); }}
                       className={`h-9 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap truncate ${
                         cultivateMobileSub === sub.key
-                          ? 'bg-[#a88aff]/20 text-[#e4dcff]'
-                          : 'text-zinc-300 hover:text-zinc-100'
+                          ? 'bg-[#a63a2a]/14 text-[#7d281c]'
+                          : 'text-[#383128] hover:text-[#1f1c17]'
                       }`}
                     >
                       {sub.label}
@@ -3825,22 +4133,22 @@ export default function App() {
                   {/* Focus Meditation Trigger */}
                   <div className={`${
                     cultivateMobileSub === 'meditate' ? 'flex' : 'hidden'
-                  } lg:flex xl:col-span-5 min-w-0 overflow-hidden p-4 lg:p-6 rounded-2xl border border-white/[0.07] bg-[#0a0a14] flex-col items-center justify-center gap-3 lg:gap-4`}>
+                  } lg:flex xl:col-span-5 min-w-0 overflow-hidden p-4 lg:p-6 rounded-2xl border border-[#d3c5ad] bg-[#fbf8f1] flex-col items-center justify-center gap-3 lg:gap-4`}>
                     <button
                       onClick={cmdMeditate}
-                      className={`w-32 h-32 lg:w-36 lg:h-36 rounded-full border bg-gradient-to-tr from-[#140c2e] to-[#080614] hover:border-purple-400/65 hover:shadow-[0_0_38px_rgba(168,138,255,0.26)] active:scale-95 transition-all duration-150 flex flex-col items-center justify-center gap-2 cursor-pointer group shrink-0 ${
+                      className={`w-32 h-32 lg:w-36 lg:h-36 rounded-full border bg-gradient-to-tr from-[#efe3cd] to-[#faf6ed] hover:border-purple-400/65 hover:shadow-[0_0_38px_rgba(168,138,255,0.26)] active:scale-95 transition-all duration-150 flex flex-col items-center justify-center gap-2 cursor-pointer group shrink-0 ${
                         autoMeditateRunning
                           ? 'border-purple-400/70 shadow-[0_0_32px_rgba(168,138,255,0.28)]'
-                          : 'border-purple-400/35'
+                          : 'border-[#a63a2a]/40'
                       }`}
                     >
                       <Flame
                         size={32}
-                        className={`text-amber-400 group-hover:scale-110 transition-transform duration-150 ${
+                        className={`text-[#8f6b2e] group-hover:scale-110 transition-transform duration-150 ${
                           autoMeditateRunning ? 'scale-105' : ''
                         }`}
                       />
-                      <span className="text-sm font-bold tracking-[0.22em] text-[#d6c8ff]">{tr(lang, '打坐纳灵', 'Meditate')}</span>
+                      <span className="text-sm font-bold tracking-[0.22em] text-[#7d281c]">{tr(lang, '打坐纳灵', 'Meditate')}</span>
                     </button>
 
                     {/* Auto Meditation Toggle below meditation icon */}
@@ -3849,9 +4157,9 @@ export default function App() {
                         <button
                           type="button"
                           onClick={toggleAutoMeditate}
-                          className="w-full h-9 px-3 rounded-xl border border-white/[0.08] bg-white/[0.02] text-zinc-500 hover:text-zinc-300 hover:border-white/[0.14] text-xs font-sans font-medium flex items-center justify-center gap-1.5 overflow-hidden cursor-pointer transition-colors"
+                          className="w-full h-9 px-3 rounded-xl border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#6b5f4f] hover:text-[#383128] hover:border-white/[0.14] text-xs font-sans font-medium flex items-center justify-center gap-1.5 overflow-hidden cursor-pointer transition-colors"
                         >
-                          <Lock size={13} className="text-zinc-500 shrink-0" />
+                          <Lock size={13} className="text-[#6b5f4f] shrink-0" />
                           <span className="truncate">{tr(lang, '自动打坐 · 筑基解锁', 'Auto · Foundation')}</span>
                         </button>
                       ) : (
@@ -3861,18 +4169,18 @@ export default function App() {
                           aria-pressed={autoMeditateEnabled}
                           className={`w-full h-9 px-3 rounded-xl border text-xs font-sans font-medium flex items-center justify-center gap-1.5 overflow-hidden cursor-pointer transition-all duration-150 ${
                             autoMeditateRunning
-                              ? 'border-purple-400/60 bg-purple-500/20 text-[#e4dcff] hover:bg-purple-500/30 shadow-[0_0_16px_rgba(168,138,255,0.18)]'
+                              ? 'border-purple-400/60 bg-[#4a3560]/14 text-[#7d281c] hover:bg-purple-500/30 shadow-[0_0_16px_rgba(168,138,255,0.18)]'
                               : autoMeditateEnabled && autoMeditatePauseReason
-                              ? 'border-amber-400/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                              : 'border-white/[0.1] bg-white/[0.03] text-zinc-300 hover:border-purple-400/45 hover:text-zinc-100'
+                              ? 'border-amber-400/45 bg-[#8f6b2e]/14 text-[#6e4f19] hover:bg-amber-500/25'
+                              : 'border-[#c7b79c] bg-[#efe7d8] text-[#383128] hover:border-purple-400/45 hover:text-[#1f1c17]'
                           }`}
                         >
                           {autoMeditateRunning ? (
-                            <RefreshCw size={13} className="text-amber-300 animate-spin shrink-0" />
+                            <RefreshCw size={13} className="text-[#7f5b1d] animate-spin shrink-0" />
                           ) : autoMeditateEnabled && autoMeditatePauseReason ? (
-                            <Pause size={13} className="text-amber-300 shrink-0" />
+                            <Pause size={13} className="text-[#7f5b1d] shrink-0" />
                           ) : (
-                            <RefreshCw size={13} className="text-zinc-400 shrink-0" />
+                            <RefreshCw size={13} className="text-[#574d3f] shrink-0" />
                           )}
                           <span className="truncate">
                             {autoMeditateRunning
@@ -3884,27 +4192,27 @@ export default function App() {
                         </button>
                       )}
                       {autoMeditateUnlocked && autoMeditateEnabled && autoMeditatePauseReason && (
-                        <span className="text-[11px] text-amber-300/90 font-sans text-center leading-snug">
+                        <span className="text-[11px] text-[#7f5b1d]/90 font-sans text-center leading-snug">
                           {autoMeditatePauseReason}
                         </span>
                       )}
                     </div>
 
-                    <span className="text-xs text-zinc-500 font-sans text-center leading-relaxed max-w-full">
+                    <span className="text-xs text-[#6b5f4f] font-sans text-center leading-relaxed max-w-full">
                       {tr(lang, `Space 快捷打坐 · 修炼效率 +${(calcEff() * 100).toFixed(0)}%`, `Space to meditate · Eff +${(calcEff() * 100).toFixed(0)}%`)}
                     </span>
 
                     {/* Mobile Compact Breakthrough Strip inside Meditate view */}
-                    <div className="lg:hidden w-full pt-3 mt-1 border-t border-white/[0.05] space-y-2">
+                    <div className="lg:hidden w-full pt-3 mt-1 border-t border-[#ded3bf] space-y-2">
                       <div className="flex items-center justify-between text-xs font-sans tabular-nums">
-                        <span className="text-zinc-400">{tr(lang, '破境进度', 'Breakthrough')}</span>
-                        <span className="text-zinc-200 font-medium">
+                        <span className="text-[#574d3f]">{tr(lang, '破境进度', 'Breakthrough')}</span>
+                        <span className="text-[#26211b] font-medium">
                           {rNext ? `${realmLabel(lang, S.realm, rCurrent.name)} → ${realmLabel(lang, S.realm + 1, rNext.name)} (${btChancePct.toFixed(1)}%)` : `${realmLabel(lang, S.realm, rCurrent.name)} · MAX`}
                         </span>
                       </div>
-                      <div className="h-2 rounded-full bg-white/[0.05] overflow-hidden">
+                      <div className="h-2 rounded-full bg-[#e7dece] overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-[#a88aff] to-[#f5d060] rounded-full transition-all duration-300"
+                          className="h-full bg-gradient-to-r from-[#a63a2a] to-[#8f6b2e] rounded-full transition-all duration-300"
                           style={{ width: `${cultProgressPct}%` }}
                         />
                       </div>
@@ -3912,8 +4220,8 @@ export default function App() {
                         onClick={cmdBreakthrough}
                         className={`w-full h-10 rounded-xl border text-[13px] font-semibold tracking-wider transition-all cursor-pointer flex items-center justify-between px-4 ${
                           canAttemptBreakthrough
-                            ? 'border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 shadow-[0_0_16px_rgba(251,191,36,0.18)]'
-                            : 'border-purple-500/25 bg-purple-500/10 text-[#c4b0ff] hover:border-purple-400/50'
+                            ? 'border-amber-400/60 bg-[#8f6b2e]/14 text-[#6e4f19] hover:bg-amber-500/25 shadow-[0_0_16px_rgba(251,191,36,0.18)]'
+                            : 'border-[#8f6b2e]/35 bg-[#4a3560]/10 text-[#a63a2a] hover:border-[#a63a2a]/55'
                         }`}
                       >
                         <span>{canAttemptBreakthrough ? tr(lang, '修为已满 · 立即渡劫破境', 'Ready · Break Through') : tr(lang, '合掌冲关破境', 'Attempt Breakthrough')}</span>
@@ -3925,17 +4233,17 @@ export default function App() {
                   {/* Breakthrough & Quick Affairs */}
                   <div className={`${
                     cultivateMobileSub === 'affairs' ? 'flex' : 'hidden'
-                  } lg:flex xl:col-span-7 min-w-0 p-4 lg:p-6 rounded-2xl border border-white/[0.07] bg-[#0a0a14] flex-col justify-between gap-4 lg:gap-5`}>
+                  } lg:flex xl:col-span-7 min-w-0 p-4 lg:p-6 rounded-2xl border border-[#d3c5ad] bg-[#fbf8f1] flex-col justify-between gap-4 lg:gap-5`}>
                     <div className="space-y-3">
                       <div className="flex items-center justify-between text-[13px]">
-                        <span className="text-zinc-400 font-sans">{tr(lang, '破境进度', 'Breakthrough')}</span>
-                        <span className="text-zinc-200 font-sans font-medium tabular-nums">
+                        <span className="text-[#574d3f] font-sans">{tr(lang, '破境进度', 'Breakthrough')}</span>
+                        <span className="text-[#26211b] font-sans font-medium tabular-nums">
                           {rNext ? `${realmLabel(lang, S.realm, rCurrent.name)} → ${realmLabel(lang, S.realm + 1, rNext.name)} (${btChancePct.toFixed(1)}%)` : `${realmLabel(lang, S.realm, rCurrent.name)} · MAX`}
                         </span>
                       </div>
-                      <div className="h-2.5 rounded-full bg-white/[0.05] overflow-hidden">
+                      <div className="h-2.5 rounded-full bg-[#e7dece] overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-[#a88aff] to-[#f5d060] rounded-full transition-all duration-300"
+                          className="h-full bg-gradient-to-r from-[#a63a2a] to-[#8f6b2e] rounded-full transition-all duration-300"
                           style={{ width: `${cultProgressPct}%` }}
                         />
                       </div>
@@ -3943,8 +4251,8 @@ export default function App() {
                         onClick={cmdBreakthrough}
                         className={`w-full h-10 rounded-xl border text-[13px] font-semibold tracking-wider transition-all cursor-pointer flex items-center justify-between px-4 ${
                           canAttemptBreakthrough
-                            ? 'border-amber-400/60 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 shadow-[0_0_16px_rgba(251,191,36,0.18)]'
-                            : 'border-purple-500/25 bg-purple-500/10 text-[#c4b0ff] hover:border-purple-400/50'
+                            ? 'border-amber-400/60 bg-[#8f6b2e]/14 text-[#6e4f19] hover:bg-amber-500/25 shadow-[0_0_16px_rgba(251,191,36,0.18)]'
+                            : 'border-[#8f6b2e]/35 bg-[#4a3560]/10 text-[#a63a2a] hover:border-[#a63a2a]/55'
                         }`}
                       >
                         <span>{canAttemptBreakthrough ? tr(lang, '修为已满 · 立即渡劫破境', 'Ready · Break Through') : tr(lang, '合掌冲关破境', 'Attempt Breakthrough')}</span>
@@ -3953,31 +4261,31 @@ export default function App() {
                     </div>
 
                     {/* 2x3 Quick Actions */}
-                    <div className="grid grid-cols-2 gap-2.5 pt-3.5 border-t border-white/[0.05] font-sans">
+                    <div className="grid grid-cols-2 gap-2.5 pt-3.5 border-t border-[#ded3bf] font-sans">
                       <button
                         onClick={cmdGatherPrimal}
-                        className="h-11 lg:h-10 px-3.5 rounded-xl border border-white/[0.07] bg-white/[0.02] hover:border-emerald-400/40 hover:bg-emerald-500/10 text-[13px] text-emerald-300 flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap"
+                        className="h-11 lg:h-10 px-3.5 rounded-xl border border-[#d3c5ad] bg-[#f3ece0]/75 hover:border-emerald-400/40 hover:bg-[#2e6f5e]/10 text-[13px] text-[#24614f] flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <span>寻山采药</span>
                         <ChevronRight size={15} className="opacity-60" />
                       </button>
                       <button
                         onClick={cmdMineStones}
-                        className="h-11 lg:h-10 px-3.5 rounded-xl border border-white/[0.07] bg-white/[0.02] hover:border-amber-400/40 hover:bg-amber-500/10 text-[13px] text-amber-300 flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap"
+                        className="h-11 lg:h-10 px-3.5 rounded-xl border border-[#d3c5ad] bg-[#f3ece0]/75 hover:border-amber-400/40 hover:bg-[#8f6b2e]/10 text-[13px] text-[#7f5b1d] flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <span>灵脉开采</span>
                         <ChevronRight size={15} className="opacity-60" />
                       </button>
                       <button
                         onClick={cmdRest}
-                        className="h-11 lg:h-10 px-3.5 rounded-xl border border-white/[0.07] bg-white/[0.02] hover:border-cyan-400/40 hover:bg-cyan-500/10 text-[13px] text-cyan-300 flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap"
+                        className="h-11 lg:h-10 px-3.5 rounded-xl border border-[#d3c5ad] bg-[#f3ece0]/75 hover:border-cyan-400/40 hover:bg-cyan-500/10 text-[13px] text-[#1f5c6b] flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <span>吐纳息气</span>
                         <ChevronRight size={15} className="opacity-60" />
                       </button>
                       <button
                         onClick={() => { playSound('click', isMuted); setActiveModal('shop'); }}
-                        className="h-11 lg:h-10 px-3.5 rounded-xl border border-white/[0.07] bg-white/[0.02] hover:border-amber-300/40 hover:bg-amber-500/10 text-[13px] text-zinc-200 flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap"
+                        className="h-11 lg:h-10 px-3.5 rounded-xl border border-[#d3c5ad] bg-[#f3ece0]/75 hover:border-amber-300/40 hover:bg-[#8f6b2e]/10 text-[13px] text-[#26211b] flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap"
                       >
                         <span>万宝坊市</span>
                         <ChevronRight size={15} className="opacity-60" />
@@ -3986,10 +4294,10 @@ export default function App() {
                         onClick={() => setActiveModal('cave')}
                         className={`h-11 lg:h-10 px-3.5 rounded-xl border text-[13px] flex items-center justify-between transition-colors cursor-pointer whitespace-nowrap ${
                           S.gardenPlot === 2 && (S.gardenTurnsLeft ?? 0) <= 0
-                            ? 'border-emerald-400/55 bg-emerald-500/12 text-emerald-200 hover:border-emerald-300'
+                            ? 'border-emerald-400/55 bg-emerald-500/12 text-[#1e5444] hover:border-emerald-300'
                             : S.seclusion?.active
-                              ? 'border-purple-400/50 bg-purple-500/10 text-purple-200 hover:border-purple-300'
-                              : 'border-white/[0.07] bg-white/[0.02] hover:border-amber-400/40 hover:bg-amber-500/10 text-zinc-200'
+                              ? 'border-[#a63a2a]/55 bg-[#4a3560]/10 text-[#4a3261] hover:border-purple-300'
+                              : 'border-[#d3c5ad] bg-[#f3ece0]/75 hover:border-amber-400/40 hover:bg-[#8f6b2e]/10 text-[#26211b]'
                         }`}
                       >
                         <span className="truncate tabular-nums">
@@ -4005,8 +4313,8 @@ export default function App() {
                         onClick={() => setActiveModal('formations')}
                         className={`h-11 lg:h-10 px-3.5 rounded-xl border text-[13px] flex items-center justify-between transition-all cursor-pointer whitespace-nowrap ${
                           activeSynergies.length > 0
-                            ? 'border-amber-400/55 bg-amber-500/10 text-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.18)] hover:border-amber-300'
-                            : 'border-white/[0.07] bg-white/[0.02] hover:border-purple-400/40 text-zinc-200'
+                            ? 'border-amber-400/55 bg-[#8f6b2e]/10 text-[#6e4f19] shadow-[0_0_14px_rgba(251,191,36,0.18)] hover:border-amber-300'
+                            : 'border-[#d3c5ad] bg-[#f3ece0]/75 hover:border-[#a63a2a]/45 text-[#26211b]'
                         }`}
                         title={activeSynergyNames.length > 0 ? `已激活连携: ${activeSynergyNames.join('、')}` : '打开守护阵盘'}
                       >
@@ -4022,16 +4330,16 @@ export default function App() {
                 {/* Heart Methods */}
                 <div className={`${
                   cultivateMobileSub === 'heartMethods' ? 'block' : 'hidden'
-                } lg:block pt-2 lg:pt-5 lg:border-t border-white/[0.06]`}>
+                } lg:block pt-2 lg:pt-5 lg:border-t border-[#d8ccb7]`}>
                   <div className="flex items-center justify-between mb-3.5">
-                    <h4 className="text-sm font-semibold text-zinc-300 tracking-wider flex items-center gap-2">
-                      <BookOpen size={15} className="text-[#a88aff]" />
+                    <h4 className="text-sm font-semibold text-[#383128] tracking-wider flex items-center gap-2">
+                      <BookOpen size={15} className="text-[#a63a2a]" />
                       <span>已铭刻心法</span>
                     </h4>
-                    <span className="text-xs text-zinc-500 font-sans tabular-nums">{S.heartMethods.length} 部</span>
+                    <span className="text-xs text-[#6b5f4f] font-sans tabular-nums">{S.heartMethods.length} 部</span>
                   </div>
                   {S.heartMethods.length === 0 ? (
-                    <div className="py-6 px-5 rounded-xl border border-dashed border-white/[0.08] text-center text-[13px] text-zinc-500 font-sans">
+                    <div className="py-6 px-5 rounded-xl border border-dashed border-[#cfc0a7] text-center text-[13px] text-[#6b5f4f] font-sans">
                       暂无铭刻心法，可前往万宝坊市购入并在乾坤袋中参悟。
                     </div>
                   ) : (
@@ -4039,10 +4347,10 @@ export default function App() {
                       {S.heartMethods.map(hm => {
                         const hmEn = HEART_METHOD_EN[hm.id];
                         return (
-                        <div key={hm.id} className="p-3 lg:p-3.5 rounded-xl border border-white/[0.07] bg-[#0a0a14] flex items-center justify-between gap-2">
+                        <div key={hm.id} className="p-3 lg:p-3.5 rounded-xl border border-[#d3c5ad] bg-[#fbf8f1] flex items-center justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="text-[13px] font-semibold text-purple-300 truncate">{lang === 'en' && hmEn ? hmEn.name : hm.name}</p>
-                            <p className="text-xs text-zinc-500 font-sans truncate mt-0.5">{lang === 'en' && hmEn ? hmEn.desc : hm.desc}</p>
+                            <p className="text-[13px] font-semibold text-[#583b73] truncate">{lang === 'en' && hmEn ? hmEn.name : hm.name}</p>
+                            <p className="text-xs text-[#6b5f4f] font-sans truncate mt-0.5">{lang === 'en' && hmEn ? hmEn.desc : hm.desc}</p>
                           </div>
                           <button
                             onClick={() => {
@@ -4054,7 +4362,7 @@ export default function App() {
                               }));
                               addLog(tr(lang, `剥离【${hm.name}】心法，残印返回乾坤袋。`, `Unequipped [${hmEn?.name || hm.name}].`), 'system');
                             }}
-                            className="text-xs text-rose-400 hover:text-rose-300 shrink-0 cursor-pointer font-sans"
+                            className="text-xs text-[#a63a2a] hover:text-[#942f21] shrink-0 cursor-pointer font-sans"
                           >
                             {tr(lang, '卸下', 'Off')}
                           </button>
@@ -4075,17 +4383,17 @@ export default function App() {
                     {SECTS.map(s => {
                       const sEn = SECT_EN[s.id];
                       return (
-                        <div key={s.id} className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-col justify-between gap-3 lg:gap-4">
+                        <div key={s.id} className="p-3.5 lg:p-5 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] flex flex-col justify-between gap-3 lg:gap-4">
                           <div>
                             <div className="flex items-center justify-between gap-1.5">
                               <span className="text-sm lg:text-base font-bold" style={{ color: s.color }}>{lang === 'en' && sEn ? sEn.name : s.name}</span>
-                              <span className="text-[11px] lg:text-xs text-zinc-500 font-sans">{tr(lang, '需 ', 'Req ')}{realmLabel(lang, s.needRealm, REALMS[s.needRealm].name)}</span>
+                              <span className="text-[11px] lg:text-xs text-[#6b5f4f] font-sans">{tr(lang, '需 ', 'Req ')}{realmLabel(lang, s.needRealm, REALMS[s.needRealm].name)}</span>
                             </div>
-                            <p className="text-xs lg:text-[13px] text-zinc-400 mt-1.5 lg:mt-2 font-sans leading-relaxed">{lang === 'en' && sEn ? sEn.desc : s.desc}</p>
+                            <p className="text-xs lg:text-[13px] text-[#574d3f] mt-1.5 lg:mt-2 font-sans leading-relaxed">{lang === 'en' && sEn ? sEn.desc : s.desc}</p>
                           </div>
                           <button
                             onClick={() => joinSect(s.id)}
-                            className="h-9 lg:h-10 px-3 lg:px-4 rounded-xl border border-white/[0.08] hover:border-emerald-400/40 hover:bg-emerald-500/10 text-xs lg:text-[13px] text-zinc-200 hover:text-emerald-300 transition-colors cursor-pointer whitespace-nowrap"
+                            className="h-9 lg:h-10 px-3 lg:px-4 rounded-xl border border-[#cfc0a7] hover:border-emerald-400/40 hover:bg-[#2e6f5e]/10 text-xs lg:text-[13px] text-[#26211b] hover:text-[#24614f] transition-colors cursor-pointer whitespace-nowrap"
                           >
                             {tr(lang, '拜入宗门', 'Join Sect')}
                           </button>
@@ -4096,25 +4404,25 @@ export default function App() {
                 ) : (
                   <div className="space-y-3 lg:space-y-5">
                     {/* Sect Header Bar */}
-                    <div className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 lg:gap-4">
+                    <div className="p-3.5 lg:p-5 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2.5 lg:gap-4">
                       <div>
-                        <h4 className="text-sm lg:text-base font-bold text-[#c4b0ff]">
+                        <h4 className="text-sm lg:text-base font-bold text-[#a63a2a]">
                           {currentSect ? (lang === 'en' ? (SECT_EN[currentSect.id]?.name || currentSect.name) : currentSect.name) : ''}
                         </h4>
-                        <p className="text-xs lg:text-[13px] text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
-                          {lang === 'en' ? (SECT_RANK_EN[S.sectRank] || 'Disciple') : ['外门弟子', '内门执事', '宗门长老', '隐世宗主'][S.sectRank]} · {tr(lang, '贡献', 'Contrib')} <span className="text-amber-300 font-semibold">{S.sectContribute}</span> · {tr(lang, '任务', 'Quests')} {S.sectMissions} · {tr(lang, '大比', 'Wins')} {S.tournamentWins}
+                        <p className="text-xs lg:text-[13px] text-[#574d3f] font-sans mt-0.5 lg:mt-1 tabular-nums">
+                          {lang === 'en' ? (SECT_RANK_EN[S.sectRank] || 'Disciple') : ['外门弟子', '内门执事', '宗门长老', '隐世宗主'][S.sectRank]} · {tr(lang, '贡献', 'Contrib')} <span className="text-[#7f5b1d] font-semibold">{S.sectContribute}</span> · {tr(lang, '任务', 'Quests')} {S.sectMissions} · {tr(lang, '大比', 'Wins')} {S.tournamentWins}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 font-sans">
                         <button
                           onClick={promoteSect}
-                          className="h-8 lg:h-9 px-3 lg:px-4 rounded-xl border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
+                          className="h-8 lg:h-9 px-3 lg:px-4 rounded-xl border border-amber-400/35 bg-[#8f6b2e]/10 hover:bg-[#8f6b2e]/16 text-[#7f5b1d] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
                         >
                           {S.sectRank >= 3 ? tr(lang, '已至宗主', 'Max Rank') : `${tr(lang, '晋升', 'Promote')} (${[400, 1500, 4500][S.sectRank]})`}
                         </button>
                         <button
                           onClick={leaveSect}
-                          className="h-8 lg:h-9 px-3 lg:px-4 rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
+                          className="h-8 lg:h-9 px-3 lg:px-4 rounded-xl border border-rose-500/30 bg-[#a63a2a]/10 hover:bg-[#a63a2a]/16 text-[#942f21] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
                         >
                           {tr(lang, '退出宗门', 'Leave')}
                         </button>
@@ -4122,7 +4430,7 @@ export default function App() {
                     </div>
 
                     {/* Sect Sub-Tab Strip */}
-                    <div className="grid grid-cols-3 lg:inline-flex items-center gap-1 lg:gap-1.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06] font-sans">
+                    <div className="grid grid-cols-3 lg:inline-flex items-center gap-1 lg:gap-1.5 p-1 rounded-xl bg-[#efe7d8] border border-[#d8ccb7] font-sans">
                       {([
                         { key: 'overview', label: tr(lang, '宗门事务', 'Affairs') },
                         { key: 'missions', label: tr(lang, '功德悬赏榜', 'Bounties') },
@@ -4132,7 +4440,7 @@ export default function App() {
                           key={st.key}
                           onClick={() => { playSound('click', isMuted); setSectSubTab(st.key); }}
                           className={`h-8 lg:h-9 px-2 lg:px-4 rounded-lg text-xs lg:text-[13px] transition-colors cursor-pointer whitespace-nowrap ${
-                            sectSubTab === st.key ? 'bg-white/10 text-zinc-100 font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                            sectSubTab === st.key ? 'bg-[#dfd3be] text-[#1f1c17] font-medium' : 'text-[#574d3f] hover:text-[#26211b]'
                           }`}
                         >
                           {st.label}
@@ -4146,81 +4454,81 @@ export default function App() {
                         <div className="grid grid-cols-2 gap-2.5 lg:gap-3.5">
                           <button
                             onClick={claimSectStipend}
-                            className="p-3 lg:p-5 border border-white/[0.07] hover:border-amber-400/40 rounded-2xl bg-[#0a0a14] hover:bg-amber-500/5 text-left transition-colors cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 lg:gap-3"
+                            className="p-3 lg:p-5 border border-[#d3c5ad] hover:border-amber-400/40 rounded-2xl bg-[#fbf8f1] hover:bg-amber-500/5 text-left transition-colors cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 lg:gap-3"
                           >
                             <div>
-                              <div className="text-[13px] lg:text-sm font-bold text-amber-300">领取宗门俸禄</div>
-                              <div className="text-[11px] lg:text-xs text-zinc-500 mt-0.5 lg:mt-1 tabular-nums">
+                              <div className="text-[13px] lg:text-sm font-bold text-[#7f5b1d]">领取宗门俸禄</div>
+                              <div className="text-[11px] lg:text-xs text-[#6b5f4f] mt-0.5 lg:mt-1 tabular-nums">
                                 灵石 +{([160, 400, 950, 2200][S.sectRank] || 160) + S.realm * 25} · 贡献 +{[30, 70, 150, 320][S.sectRank] || 30}
                               </div>
                             </div>
-                            <span className={`text-[11px] lg:text-xs shrink-0 tabular-nums ${(S.sectStipendCd || 0) === 0 ? 'text-emerald-400 font-semibold' : 'text-zinc-500'}`}>
+                            <span className={`text-[11px] lg:text-xs shrink-0 tabular-nums ${(S.sectStipendCd || 0) === 0 ? 'text-[#2e6f5e] font-semibold' : 'text-[#6b5f4f]'}`}>
                               {(S.sectStipendCd || 0) === 0 ? '可领取' : `${S.sectStipendCd}回合`}
                             </span>
                           </button>
 
                           <button
                             onClick={doSectTournament}
-                            className="p-3 lg:p-5 border border-white/[0.07] hover:border-rose-400/40 rounded-2xl bg-[#0a0a14] hover:bg-rose-500/5 text-left transition-colors cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 lg:gap-3"
+                            className="p-3 lg:p-5 border border-[#d3c5ad] hover:border-rose-400/40 rounded-2xl bg-[#fbf8f1] hover:bg-rose-500/5 text-left transition-colors cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 lg:gap-3"
                           >
                             <div>
-                              <div className="text-[13px] lg:text-sm font-bold text-rose-300">宗门大比擂台</div>
-                              <div className="text-[11px] lg:text-xs text-zinc-500 mt-0.5 lg:mt-1 tabular-nums">
+                              <div className="text-[13px] lg:text-sm font-bold text-[#942f21]">宗门大比擂台</div>
+                              <div className="text-[11px] lg:text-xs text-[#6b5f4f] mt-0.5 lg:mt-1 tabular-nums">
                                 胜获 {240 + S.realm * 45 + S.sectRank * 140} 石 · 耗 20 体力
                               </div>
                             </div>
-                            <span className={`text-[11px] lg:text-xs shrink-0 tabular-nums ${(S.sectCompetitionCd || 0) === 0 ? 'text-emerald-400 font-semibold' : 'text-zinc-500'}`}>
+                            <span className={`text-[11px] lg:text-xs shrink-0 tabular-nums ${(S.sectCompetitionCd || 0) === 0 ? 'text-[#2e6f5e] font-semibold' : 'text-[#6b5f4f]'}`}>
                               {(S.sectCompetitionCd || 0) === 0 ? '可参战' : `${S.sectCompetitionCd}回合`}
                             </span>
                           </button>
 
                           <button
                             onClick={doMasterTeach}
-                            className="p-3 lg:p-5 border border-white/[0.07] hover:border-purple-400/40 rounded-2xl bg-[#0a0a14] hover:bg-purple-500/5 text-left transition-colors cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 lg:gap-3"
+                            className="p-3 lg:p-5 border border-[#d3c5ad] hover:border-[#a63a2a]/45 rounded-2xl bg-[#fbf8f1] hover:bg-purple-500/5 text-left transition-colors cursor-pointer flex flex-col lg:flex-row lg:items-center justify-between gap-1.5 lg:gap-3"
                           >
                             <div>
-                              <div className="text-[13px] lg:text-sm font-bold text-[#c4b0ff]">师尊传道指点</div>
-                              <div className="text-[11px] lg:text-xs text-zinc-500 mt-0.5 lg:mt-1">
+                              <div className="text-[13px] lg:text-sm font-bold text-[#a63a2a]">师尊传道指点</div>
+                              <div className="text-[11px] lg:text-xs text-[#6b5f4f] mt-0.5 lg:mt-1">
                                 赐海量修为或悟性 · 耗 10 体力
                               </div>
                             </div>
-                            <span className={`text-[11px] lg:text-xs shrink-0 tabular-nums ${(S.masterTeachCd || 0) === 0 ? 'text-emerald-400 font-semibold' : 'text-zinc-500'}`}>
+                            <span className={`text-[11px] lg:text-xs shrink-0 tabular-nums ${(S.masterTeachCd || 0) === 0 ? 'text-[#2e6f5e] font-semibold' : 'text-[#6b5f4f]'}`}>
                               {(S.masterTeachCd || 0) === 0 ? '可请教' : `${S.masterTeachCd}回合`}
                             </span>
                           </button>
 
                           <button
                             onClick={() => { playSound('click', isMuted); setActiveModal('sectShop'); }}
-                            className="p-3 lg:p-5 border border-white/[0.07] hover:border-emerald-400/40 rounded-2xl bg-[#0a0a14] hover:bg-emerald-500/5 text-left transition-colors cursor-pointer flex items-center justify-between gap-2 lg:gap-3"
+                            className="p-3 lg:p-5 border border-[#d3c5ad] hover:border-emerald-400/40 rounded-2xl bg-[#fbf8f1] hover:bg-emerald-500/5 text-left transition-colors cursor-pointer flex items-center justify-between gap-2 lg:gap-3"
                           >
                             <div>
-                              <div className="text-[13px] lg:text-sm font-bold text-emerald-300">宗门天库兑换</div>
-                              <div className="text-[11px] lg:text-xs text-zinc-500 mt-0.5 lg:mt-1">
+                              <div className="text-[13px] lg:text-sm font-bold text-[#24614f]">宗门天库兑换</div>
+                              <div className="text-[11px] lg:text-xs text-[#6b5f4f] mt-0.5 lg:mt-1">
                                 {SECT_SHOP_ITEMS.length} 种宗门秘藏兑换
                               </div>
                             </div>
-                            <ChevronRight size={16} className="text-zinc-500 shrink-0" />
+                            <ChevronRight size={16} className="text-[#6b5f4f] shrink-0" />
                           </button>
                         </div>
 
                         {/* Treasury Stone Donation */}
-                        <div className="p-3 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 lg:gap-3">
+                        <div className="p-3 lg:p-4 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 lg:gap-3">
                           <div>
-                            <div className="text-[13px] lg:text-sm font-semibold text-zinc-200">宝库捐献灵石</div>
-                            <div className="text-[11px] lg:text-xs text-zinc-500 mt-0.5 lg:mt-1 tabular-nums">
+                            <div className="text-[13px] lg:text-sm font-semibold text-[#26211b]">宝库捐献灵石</div>
+                            <div className="text-[11px] lg:text-xs text-[#6b5f4f] mt-0.5 lg:mt-1 tabular-nums">
                               以灵石换贡献晋升 · 累计捐献 {S.sectDonateTotal || 0} 石
                             </div>
                           </div>
                           <div className="grid grid-cols-2 sm:flex items-center gap-2 shrink-0">
                             <button
                               onClick={() => donateSectStones(100)}
-                              className="h-9 px-3 rounded-xl border border-purple-400/30 hover:bg-purple-500/15 text-[#c4b0ff] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap tabular-nums"
+                              className="h-9 px-3 rounded-xl border border-[#8f6b2e]/40 hover:bg-[#4a3560]/12 text-[#a63a2a] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap tabular-nums"
                             >
                               捐 100 石 (+45)
                             </button>
                             <button
                               onClick={() => donateSectStones(500)}
-                              className="h-9 px-3 rounded-xl border border-purple-400/30 hover:bg-purple-500/15 text-[#c4b0ff] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap tabular-nums"
+                              className="h-9 px-3 rounded-xl border border-[#8f6b2e]/40 hover:bg-[#4a3560]/12 text-[#a63a2a] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap tabular-nums"
                             >
                               捐 500 石 (+225)
                             </button>
@@ -4241,26 +4549,26 @@ export default function App() {
                               const estContrib = Math.floor(m.baseReward + S.realm * 4 + S.sectRank * 8);
                               const estCult = Math.floor(m.cultReward * (1.2 + S.realm * 0.15));
                               return (
-                                <div key={m.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border border-white/[0.07] bg-[#0a0a14] rounded-2xl flex-col sm:flex-row sm:items-center justify-between gap-2 lg:gap-3`}>
+                                <div key={m.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border border-[#d3c5ad] bg-[#fbf8f1] rounded-2xl flex-col sm:flex-row sm:items-center justify-between gap-2 lg:gap-3`}>
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-2 text-[13px] lg:text-sm">
-                                      <span className="font-bold text-zinc-100">{lang === 'en' ? (MISSION_EN[m.id]?.name || m.name) : m.name}</span>
-                                      <span className="text-zinc-600">·</span>
-                                      <span className="text-xs text-zinc-500 truncate">{lang === 'en' ? (MISSION_EN[m.id]?.desc || m.desc) : m.desc}</span>
+                                      <span className="font-bold text-[#1f1c17]">{lang === 'en' ? (MISSION_EN[m.id]?.name || m.name) : m.name}</span>
+                                      <span className="text-[#7d705e]">·</span>
+                                      <span className="text-xs text-[#6b5f4f] truncate">{lang === 'en' ? (MISSION_EN[m.id]?.desc || m.desc) : m.desc}</span>
                                     </div>
-                                    <div className="text-[11px] lg:text-xs text-zinc-400 mt-1 lg:mt-1.5 tabular-nums flex flex-wrap items-center gap-2">
-                                      <span className="text-amber-300">{tr(lang, `灵石 ~${estStones}`, `Stones ~${estStones}`)}</span>
-                                      <span className="text-zinc-700">·</span>
-                                      <span className="text-[#c4b0ff]">{tr(lang, `贡献 +${estContrib}`, `Contrib +${estContrib}`)}</span>
-                                      <span className="text-zinc-700">·</span>
-                                      <span className="text-sky-300">{tr(lang, `修为 +${estCult}`, `Cult +${estCult}`)}</span>
-                                      <span className="text-zinc-700">·</span>
-                                      <span className="text-zinc-500">{tr(lang, `体力 ${m.energyCost}`, `Energy ${m.energyCost}`)}</span>
+                                    <div className="text-[11px] lg:text-xs text-[#574d3f] mt-1 lg:mt-1.5 tabular-nums flex flex-wrap items-center gap-2">
+                                      <span className="text-[#7f5b1d]">{tr(lang, `灵石 ~${estStones}`, `Stones ~${estStones}`)}</span>
+                                      <span className="text-[#a99c87]">·</span>
+                                      <span className="text-[#a63a2a]">{tr(lang, `贡献 +${estContrib}`, `Contrib +${estContrib}`)}</span>
+                                      <span className="text-[#a99c87]">·</span>
+                                      <span className="text-[#20596c]">{tr(lang, `修为 +${estCult}`, `Cult +${estCult}`)}</span>
+                                      <span className="text-[#a99c87]">·</span>
+                                      <span className="text-[#6b5f4f]">{tr(lang, `体力 ${m.energyCost}`, `Energy ${m.energyCost}`)}</span>
                                     </div>
                                   </div>
                                   <button
                                     onClick={() => doSectMission(m)}
-                                    className="h-8 lg:h-9 px-3.5 lg:px-4 rounded-xl border border-purple-400/35 hover:border-purple-400 hover:bg-purple-500/15 text-[#d6c8ff] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap shrink-0"
+                                    className="h-8 lg:h-9 px-3.5 lg:px-4 rounded-xl border border-[#a63a2a]/40 hover:border-purple-400 hover:bg-[#4a3560]/12 text-[#7d281c] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap shrink-0"
                                   >
                                     {tr(lang, '领命前往', 'Accept')}
                                   </button>
@@ -4274,17 +4582,17 @@ export default function App() {
                                 type="button"
                                 disabled={sectMissionPage === 0}
                                 onClick={() => setSectMissionPage(p => Math.max(0, p - 1))}
-                                className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                                className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                               >
                                 <ChevronLeft size={14} />
                                 <span>{tr(lang, '上一页', 'Prev')}</span>
                               </button>
-                              <span className="text-zinc-500 tabular-nums">{sectMissionPage + 1} / {totalMissionPages}</span>
+                              <span className="text-[#6b5f4f] tabular-nums">{sectMissionPage + 1} / {totalMissionPages}</span>
                               <button
                                 type="button"
                                 disabled={sectMissionPage >= totalMissionPages - 1}
                                 onClick={() => setSectMissionPage(p => Math.min(totalMissionPages - 1, p + 1))}
-                                className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                                className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                               >
                                 <span>{tr(lang, '下一页', 'Next')}</span>
                                 <ChevronRight size={14} />
@@ -4308,25 +4616,25 @@ export default function App() {
                               const learnedList = S.learnedSectTechs || (S.activeSectTech ? [S.activeSectTech] : []);
                               const isLearned = learnedList.includes(tech.id);
                               return (
-                                <div key={tech.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3.5 lg:p-4 border rounded-2xl bg-[#0a0a14] justify-between items-center gap-3 ${isActive ? 'border-emerald-500/40' : 'border-white/[0.07]'}`}>
+                                <div key={tech.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3.5 lg:p-4 border rounded-2xl bg-[#fbf8f1] justify-between items-center gap-3 ${isActive ? 'border-emerald-500/40' : 'border-[#d3c5ad]'}`}>
                                   <div className="min-w-0">
-                                    <p className="text-sm font-bold text-zinc-100 truncate">
+                                    <p className="text-sm font-bold text-[#1f1c17] truncate">
                                       {lang === 'en' ? (SECT_TECH_EN[tech.id]?.name || tech.name) : tech.name}
-                                      <span className="ml-2 text-[11px] font-normal text-zinc-500 font-sans">
+                                      <span className="ml-2 text-[11px] font-normal text-[#6b5f4f] font-sans">
                                         {tech.sect === S.sect ? tr(lang, '本宗秘传', 'Sect') : tr(lang, '通用秘术', 'General')}
                                       </span>
                                     </p>
-                                    <p className="text-xs text-zinc-500 font-sans mt-1 truncate">{lang === 'en' ? (SECT_TECH_EN[tech.id]?.desc || tech.desc) : tech.desc}</p>
+                                    <p className="text-xs text-[#6b5f4f] font-sans mt-1 truncate">{lang === 'en' ? (SECT_TECH_EN[tech.id]?.desc || tech.desc) : tech.desc}</p>
                                   </div>
                                   <button
                                     onClick={() => trainSectTech(tech)}
                                     disabled={isActive}
                                     className={`h-9 px-3.5 rounded-xl text-xs lg:text-[13px] border font-sans transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                                       isActive
-                                        ? 'border-emerald-500/30 text-emerald-400 bg-emerald-500/10 cursor-default'
+                                        ? 'border-emerald-500/30 text-[#2e6f5e] bg-[#2e6f5e]/10 cursor-default'
                                         : isLearned
-                                          ? 'border-sky-400/35 text-sky-300 hover:bg-sky-500/15'
-                                          : 'border-purple-400/30 text-[#c4b0ff] hover:bg-purple-500/15'
+                                          ? 'border-sky-400/35 text-[#20596c] hover:bg-[#1f5763]/12'
+                                          : 'border-[#8f6b2e]/40 text-[#a63a2a] hover:bg-[#4a3560]/12'
                                     }`}
                                   >
                                     {isActive ? '运转中' : isLearned ? '切换运转' : `${tech.cost} 贡献`}
@@ -4341,17 +4649,17 @@ export default function App() {
                                 type="button"
                                 disabled={sectTechPage === 0}
                                 onClick={() => setSectTechPage(p => Math.max(0, p - 1))}
-                                className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                                className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                               >
                                 <ChevronLeft size={14} />
                                 <span>上一页</span>
                               </button>
-                              <span className="text-zinc-500 tabular-nums">{sectTechPage + 1} / {totalTechPages}</span>
+                              <span className="text-[#6b5f4f] tabular-nums">{sectTechPage + 1} / {totalTechPages}</span>
                               <button
                                 type="button"
                                 disabled={sectTechPage >= totalTechPages - 1}
                                 onClick={() => setSectTechPage(p => Math.min(totalTechPages - 1, p + 1))}
-                                className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                                className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                               >
                                 <span>下一页</span>
                                 <ChevronRight size={14} />
@@ -4371,12 +4679,12 @@ export default function App() {
               const totalAlchemyPages = Math.ceil(RECIPES.length / 6);
               return (
                 <div className="max-w-5xl w-full mx-auto space-y-3 lg:space-y-5">
-                  <div className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-wrap justify-between items-center gap-2.5 lg:gap-3">
+                  <div className="p-3.5 lg:p-5 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] flex flex-wrap justify-between items-center gap-2.5 lg:gap-3">
                     <div>
-                      <h4 className="text-sm font-bold text-cyan-300 tracking-wider">
+                      <h4 className="text-sm font-bold text-[#1f5c6b] tracking-wider">
                         {tr(lang, `天火玄鼎 · Lv.${S.alchemyLv}`, `Alchemy Furnace · Lv.${S.alchemyLv}`)}
                       </h4>
-                      <p className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
+                      <p className="text-xs text-[#574d3f] font-sans mt-0.5 lg:mt-1 tabular-nums">
                         {tr(lang, `经验 ${S.alchemyExp}/${S.alchemyLv * 50} · 丹方 ${S.recipes.length}/${RECIPES.length} · 灵草 ${countItem('herb')}`, `EXP ${S.alchemyExp}/${S.alchemyLv * 50} · Recipes ${S.recipes.length}/${RECIPES.length} · Herbs ${countItem('herb')}`)}
                       </p>
                     </div>
@@ -4384,8 +4692,8 @@ export default function App() {
                       onClick={toggleAlchemyAuto}
                       className={`h-8 lg:h-9 px-3 lg:px-4 rounded-xl border text-xs lg:text-[13px] font-sans transition-colors whitespace-nowrap cursor-pointer ${
                         S.autoAlchemy
-                          ? 'border-emerald-400/40 text-emerald-300 bg-emerald-500/10'
-                          : 'border-white/[0.08] text-zinc-400 hover:text-zinc-200'
+                          ? 'border-emerald-400/40 text-[#24614f] bg-[#2e6f5e]/10'
+                          : 'border-[#cfc0a7] text-[#574d3f] hover:text-[#26211b]'
                       }`}
                     >
                       {S.autoAlchemy ? tr(lang, '自动炼丹：开启', 'Auto Brew: ON') : tr(lang, '自动炼丹：关闭', 'Auto Brew: OFF')}
@@ -4474,10 +4782,10 @@ export default function App() {
                       const maxBrewQty = Math.floor(herbCount / rcp.need);
 
                       return (
-                        <div key={rcp.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border rounded-2xl bg-[#0a0a14] flex-col sm:flex-row sm:items-center justify-between gap-2 lg:gap-3 ${learned ? 'border-white/[0.07]' : 'border-dashed border-white/[0.05] opacity-50'}`}>
+                        <div key={rcp.id} className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border rounded-2xl bg-[#fbf8f1] flex-col sm:flex-row sm:items-center justify-between gap-2 lg:gap-3 ${learned ? 'border-[#d3c5ad]' : 'border-dashed border-[#ded3bf] opacity-50'}`}>
                           <div className="min-w-0">
-                            <span className="text-[13px] lg:text-sm font-bold text-zinc-200 block truncate">{lang === 'en' ? (RECIPE_EN[rcp.id]?.name || rcp.name) : rcp.name}</span>
-                            <span className="text-[11px] lg:text-xs text-zinc-500 font-sans mt-0.5 lg:mt-1 block truncate">{lang === 'en' ? (RECIPE_EN[rcp.id]?.desc || rcp.desc) : rcp.desc}</span>
+                            <span className="text-[13px] lg:text-sm font-bold text-[#26211b] block truncate">{lang === 'en' ? (RECIPE_EN[rcp.id]?.name || rcp.name) : rcp.name}</span>
+                            <span className="text-[11px] lg:text-xs text-[#6b5f4f] font-sans mt-0.5 lg:mt-1 block truncate">{lang === 'en' ? (RECIPE_EN[rcp.id]?.desc || rcp.desc) : rcp.desc}</span>
                           </div>
                           {learned ? (
                             <div className="flex items-center gap-1.5 shrink-0 font-sans">
@@ -4485,8 +4793,8 @@ export default function App() {
                                 onClick={() => brewPill(1)}
                                 className={`h-8 lg:h-9 px-2.5 lg:px-3 rounded-xl text-xs border transition-colors whitespace-nowrap cursor-pointer ${
                                   canCraft
-                                    ? 'border-emerald-400/40 text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20'
-                                    : 'border-white/[0.06] text-zinc-500 cursor-not-allowed'
+                                    ? 'border-emerald-400/40 text-[#24614f] bg-[#2e6f5e]/10 hover:bg-[#2e6f5e]/16'
+                                    : 'border-[#d8ccb7] text-[#6b5f4f] cursor-not-allowed'
                                 }`}
                               >
                                 {canCraft ? tr(lang, `炼制 (${rcp.need})`, `Brew (${rcp.need})`) : tr(lang, `缺草 (${rcp.need})`, `Need ${rcp.need}`)}
@@ -4494,7 +4802,7 @@ export default function App() {
                               {maxBrewQty >= 2 && (
                                 <button
                                   onClick={() => brewPill(5)}
-                                  className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-emerald-400/30 text-emerald-200 bg-emerald-500/[0.07] hover:bg-emerald-500/20 cursor-pointer"
+                                  className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-emerald-400/30 text-[#1e5444] bg-emerald-500/[0.07] hover:bg-[#2e6f5e]/16 cursor-pointer"
                                   title={tr(lang, '批量炼制 5 炉', 'Brew up to 5×')}
                                 >
                                   ×{Math.min(5, maxBrewQty)}
@@ -4503,7 +4811,7 @@ export default function App() {
                               {maxBrewQty >= 6 && (
                                 <button
                                   onClick={() => brewPill(-1)}
-                                  className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-amber-400/35 text-amber-200 bg-amber-500/[0.08] hover:bg-amber-500/20 cursor-pointer"
+                                  className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-amber-400/35 text-[#6e4f19] bg-amber-500/[0.08] hover:bg-[#8f6b2e]/16 cursor-pointer"
                                   title={tr(lang, '一键全部炼制', 'Brew Max')}
                                 >
                                   {tr(lang, '全炼', 'Max')}
@@ -4511,7 +4819,7 @@ export default function App() {
                               )}
                             </div>
                           ) : (
-                            <span className="text-xs text-zinc-600 font-sans shrink-0">{tr(lang, '未解锁', 'Locked')}</span>
+                            <span className="text-xs text-[#7d705e] font-sans shrink-0">{tr(lang, '未解锁', 'Locked')}</span>
                           )}
                         </div>
                       );
@@ -4524,17 +4832,17 @@ export default function App() {
                         type="button"
                         disabled={alchemyPage === 0}
                         onClick={() => setAlchemyPage(p => Math.max(0, p - 1))}
-                        className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                        className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                       >
                         <ChevronLeft size={14} />
                         <span>上一页</span>
                       </button>
-                      <span className="text-zinc-500 tabular-nums">{alchemyPage + 1} / {totalAlchemyPages}</span>
+                      <span className="text-[#6b5f4f] tabular-nums">{alchemyPage + 1} / {totalAlchemyPages}</span>
                       <button
                         type="button"
                         disabled={alchemyPage >= totalAlchemyPages - 1}
                         onClick={() => setAlchemyPage(p => Math.min(totalAlchemyPages - 1, p + 1))}
-                        className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                        className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                       >
                         <span>下一页</span>
                         <ChevronRight size={14} />
@@ -4573,23 +4881,23 @@ export default function App() {
               return (
                 <div className="max-w-5xl w-full mx-auto space-y-3 lg:space-y-4">
                   {/* Header Card */}
-                  <div className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] space-y-3">
+                  <div className="p-3.5 lg:p-5 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] space-y-3">
                     <div className="flex flex-wrap justify-between items-center gap-2.5">
                       <div>
-                        <h4 className="text-sm font-bold text-amber-300 tracking-wider flex items-center gap-2">
-                          <Hammer size={15} className="text-amber-400" />
+                        <h4 className="text-sm font-bold text-[#7f5b1d] tracking-wider flex items-center gap-2">
+                          <Hammer size={15} className="text-[#8f6b2e]" />
                           <span>{tr(lang, `离火炼器坊 · Lv.${artifactLv}`, `Artifact Forge · Lv.${artifactLv}`)}</span>
                         </h4>
-                        <p className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
+                        <p className="text-xs text-[#574d3f] font-sans mt-0.5 lg:mt-1 tabular-nums">
                           {tr(lang, `经验 ${artifactExp}/${artifactLv * 60} · 图谱 ${ownedBps.length}/${ARTIFACT_BLUEPRINTS.length} · 已铸 ${S.totalForged || 0} 件 · 灵石 ${S.stones}`, `EXP ${artifactExp}/${artifactLv * 60} · BPs ${ownedBps.length}/${ARTIFACT_BLUEPRINTS.length} · Forged ${S.totalForged || 0} · Stones ${S.stones}`)}
                         </p>
                       </div>
-                      <div className="inline-flex p-1 rounded-xl bg-white/[0.04] border border-white/[0.06] font-sans">
+                      <div className="inline-flex p-1 rounded-xl bg-[#ebe2d2] border border-[#d8ccb7] font-sans">
                         <button
                           type="button"
                           onClick={() => { playSound('click', isMuted); setArtifactSubTab('forge'); }}
                           className={`h-7 lg:h-8 px-2.5 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            artifactSubTab === 'forge' ? 'bg-amber-500/20 text-amber-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                            artifactSubTab === 'forge' ? 'bg-[#8f6b2e]/16 text-[#6e4f19] font-medium' : 'text-[#574d3f] hover:text-[#26211b]'
                           }`}
                         >
                           <Hammer size={12} />
@@ -4599,7 +4907,7 @@ export default function App() {
                           type="button"
                           onClick={() => { playSound('click', isMuted); setArtifactSubTab('enchant'); }}
                           className={`h-7 lg:h-8 px-2.5 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            artifactSubTab === 'enchant' ? 'bg-purple-500/20 text-purple-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                            artifactSubTab === 'enchant' ? 'bg-[#4a3560]/14 text-[#4a3261] font-medium' : 'text-[#574d3f] hover:text-[#26211b]'
                           }`}
                         >
                           <Sparkles size={12} />
@@ -4607,9 +4915,19 @@ export default function App() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => { playSound('click', isMuted); setArtifactSubTab('reforge'); }}
+                          className={`h-7 lg:h-8 px-2.5 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
+                            artifactSubTab === 'reforge' ? 'bg-[#2e6f5e]/15 text-[#225849] font-medium' : 'text-[#574d3f] hover:text-[#26211b]'
+                          }`}
+                        >
+                          <RefreshCw size={12} />
+                          <span>{tr(lang, '洗炼', 'Reforge')}</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => { playSound('click', isMuted); setArtifactSubTab('tribulation'); }}
                           className={`h-7 lg:h-8 px-2.5 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
-                            artifactSubTab === 'tribulation' ? 'bg-rose-500/20 text-rose-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                            artifactSubTab === 'tribulation' ? 'bg-[#a63a2a]/16 text-[#7d261a] font-medium' : 'text-[#574d3f] hover:text-[#26211b]'
                           }`}
                         >
                           <Crown size={12} />
@@ -4620,20 +4938,20 @@ export default function App() {
 
                     {/* Material Strip */}
                     {artifactSubTab === 'forge' ? (
-                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-2 border-t border-white/[0.05] font-sans">
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-2 border-t border-[#ded3bf] font-sans">
                         {oreIds.map(id => {
                           const def = ITEMS.find(x => x.id === id);
                           const qty = countItem(id);
                           return (
-                            <div key={id} className="px-2 py-1.5 rounded-lg bg-white/[0.025] border border-white/[0.05] flex items-center justify-between gap-1 text-[11px]">
-                              <span className={`truncate ${qty > 0 ? 'text-orange-200' : 'text-zinc-500'}`}>{def?.name || id}</span>
-                              <span className={`tabular-nums shrink-0 ${qty > 0 ? 'text-amber-300 font-medium' : 'text-zinc-600'}`}>{qty}</span>
+                            <div key={id} className="px-2 py-1.5 rounded-lg bg-[#f3ece0]/85 border border-[#ded3bf] flex items-center justify-between gap-1 text-[11px]">
+                              <span className={`truncate ${qty > 0 ? 'text-[#733c17]' : 'text-[#6b5f4f]'}`}>{def?.name || id}</span>
+                              <span className={`tabular-nums shrink-0 ${qty > 0 ? 'text-[#7f5b1d] font-medium' : 'text-[#7d705e]'}`}>{qty}</span>
                             </div>
                           );
                         })}
                       </div>
                     ) : (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-2 border-t border-white/[0.05] font-sans">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-2 border-t border-[#ded3bf] font-sans">
                         {[
                           { id: 'stone_up', label: '玄铁精粹' },
                           { id: 'stone_high', label: '天外陨铁' },
@@ -4642,9 +4960,9 @@ export default function App() {
                         ].map(m => {
                           const qty = countItem(m.id);
                           return (
-                            <div key={m.id} className="px-2.5 py-1.5 rounded-lg bg-white/[0.025] border border-white/[0.05] flex items-center justify-between text-[11px]">
-                              <span className={qty > 0 ? 'text-zinc-300' : 'text-zinc-500'}>{m.label}</span>
-                              <span className={`tabular-nums font-medium ${qty > 0 ? 'text-purple-300' : 'text-zinc-600'}`}>{qty}</span>
+                            <div key={m.id} className="px-2.5 py-1.5 rounded-lg bg-[#f3ece0]/85 border border-[#ded3bf] flex items-center justify-between text-[11px]">
+                              <span className={qty > 0 ? 'text-[#383128]' : 'text-[#6b5f4f]'}>{m.label}</span>
+                              <span className={`tabular-nums font-medium ${qty > 0 ? 'text-[#583b73]' : 'text-[#7d705e]'}`}>{qty}</span>
                             </div>
                           );
                         })}
@@ -4668,22 +4986,22 @@ export default function App() {
                           return (
                             <div
                               key={bp.id}
-                              className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border rounded-2xl bg-[#0a0a14] flex-col justify-between gap-2.5 ${
-                                learned ? 'border-white/[0.07]' : 'border-dashed border-white/[0.05] opacity-55'
+                              className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border rounded-2xl bg-[#fbf8f1] flex-col justify-between gap-2.5 ${
+                                learned ? 'border-[#d3c5ad]' : 'border-dashed border-[#ded3bf] opacity-55'
                               }`}
                             >
                               <div className="flex items-start justify-between gap-2">
                                 <div className="min-w-0">
                                   <div className="flex items-center gap-1.5">
-                                    {isWeapon ? <Sword size={13} className="text-rose-400 shrink-0" /> : <Shield size={13} className="text-teal-400 shrink-0" />}
-                                    <span className="text-[13px] lg:text-sm font-bold text-zinc-100 truncate">
+                                    {isWeapon ? <Sword size={13} className="text-[#a63a2a] shrink-0" /> : <Shield size={13} className="text-[#2e6f5e] shrink-0" />}
+                                    <span className="text-[13px] lg:text-sm font-bold text-[#1f1c17] truncate">
                                       {resultItem ? itemName(lang, resultItem.id, resultItem.name) : bp.name}
                                     </span>
-                                    <span className="text-[11px] text-zinc-500 font-sans shrink-0">
+                                    <span className="text-[11px] text-[#6b5f4f] font-sans shrink-0">
                                       · {isWeapon ? tr(lang, '武器', 'Weapon') : tr(lang, '护甲', 'Armor')}
                                     </span>
                                   </div>
-                                  <p className="text-[11px] lg:text-xs text-amber-300/90 font-sans mt-1">
+                                  <p className="text-[11px] lg:text-xs text-[#7f5b1d]/90 font-sans mt-1">
                                     {resultItem ? itemDesc(lang, resultItem.id, resultItem.desc) : ''} · {tr(lang, `需炼器 Lv.${bp.minLevel}`, `Forge Lv.${bp.minLevel}`)}
                                   </p>
                                 </div>
@@ -4694,8 +5012,8 @@ export default function App() {
                                       onClick={() => craftArtifact(bp, 1)}
                                       className={`h-8 lg:h-9 px-2.5 lg:px-3 rounded-xl text-xs border transition-colors whitespace-nowrap cursor-pointer ${
                                         canForge
-                                          ? 'border-amber-400/50 text-amber-200 bg-amber-500/15 hover:bg-amber-500/25'
-                                          : 'border-white/[0.06] text-zinc-500 hover:border-white/[0.12]'
+                                          ? 'border-amber-400/50 text-[#6e4f19] bg-[#8f6b2e]/14 hover:bg-amber-500/25'
+                                          : 'border-[#d8ccb7] text-[#6b5f4f] hover:border-[#c1b094]'
                                       }`}
                                     >
                                       {!lvOk ? tr(lang, `需Lv.${bp.minLevel}`, `Lv.${bp.minLevel}`) : tr(lang, '铸造', 'Forge')}
@@ -4705,7 +5023,7 @@ export default function App() {
                                         <button
                                           type="button"
                                           onClick={() => craftArtifact(bp, 5)}
-                                          className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-amber-400/35 text-amber-200 bg-amber-500/[0.08] hover:bg-amber-500/20 cursor-pointer"
+                                          className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-amber-400/35 text-[#6e4f19] bg-amber-500/[0.08] hover:bg-[#8f6b2e]/16 cursor-pointer"
                                           title={tr(lang, '最多连铸 5 件', 'Forge up to 5×')}
                                         >
                                           ×5
@@ -4713,7 +5031,7 @@ export default function App() {
                                         <button
                                           type="button"
                                           onClick={() => craftArtifact(bp, -1)}
-                                          className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-rose-400/35 text-rose-200 bg-rose-500/[0.08] hover:bg-rose-500/20 cursor-pointer"
+                                          className="h-8 lg:h-9 px-2 rounded-xl text-[11px] border border-rose-400/35 text-[#7d261a] bg-rose-500/[0.08] hover:bg-[#a63a2a]/16 cursor-pointer"
                                           title={tr(lang, '一键铸造全部可用材料', 'Forge Max')}
                                         >
                                           {tr(lang, '全铸', 'Max')}
@@ -4722,25 +5040,25 @@ export default function App() {
                                     )}
                                   </div>
                                 ) : (
-                                  <span className="text-xs text-zinc-600 font-sans shrink-0 flex items-center gap-1">
+                                  <span className="text-xs text-[#7d705e] font-sans shrink-0 flex items-center gap-1">
                                     <Lock size={11} />
                                     <span>{tr(lang, '未解锁', 'Locked')}</span>
                                   </span>
                                 )}
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-2 border-t border-white/[0.05] text-[11px] font-sans">
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-2 border-t border-[#ded3bf] text-[11px] font-sans">
                                 {bp.materials.map(m => {
                                   const mDef = ITEMS.find(x => x.id === m.id);
                                   const owned = countItem(m.id);
                                   const ok = owned >= m.qty;
                                   return (
-                                    <span key={m.id} className={`tabular-nums ${ok ? 'text-emerald-300/90' : 'text-zinc-500'}`}>
+                                    <span key={m.id} className={`tabular-nums ${ok ? 'text-[#24614f]/90' : 'text-[#6b5f4f]'}`}>
                                       {mDef ? itemName(lang, mDef.id, mDef.name) : m.id} {owned}/{m.qty}
                                     </span>
                                   );
                                 })}
-                                <span className={`tabular-nums ml-auto ${S.stones >= bp.stoneCost ? 'text-amber-300/90' : 'text-rose-400/80'}`}>
+                                <span className={`tabular-nums ml-auto ${S.stones >= bp.stoneCost ? 'text-[#7f5b1d]/90' : 'text-[#a63a2a]/80'}`}>
                                   {bp.stoneCost} {tr(lang, '灵石', 'Stones')}
                                 </span>
                               </div>
@@ -4755,17 +5073,17 @@ export default function App() {
                             type="button"
                             disabled={safeForgePage === 0}
                             onClick={() => setArtifactPage(p => Math.max(0, p - 1))}
-                            className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                            className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                           >
                             <ChevronLeft size={14} />
                             <span>上一页</span>
                           </button>
-                          <span className="text-zinc-500 tabular-nums">{safeForgePage + 1} / {totalForgePages}</span>
+                          <span className="text-[#6b5f4f] tabular-nums">{safeForgePage + 1} / {totalForgePages}</span>
                           <button
                             type="button"
                             disabled={safeForgePage >= totalForgePages - 1}
                             onClick={() => setArtifactPage(p => Math.min(totalForgePages - 1, p + 1))}
-                            className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                            className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                           >
                             <span>下一页</span>
                             <ChevronRight size={14} />
@@ -4778,7 +5096,7 @@ export default function App() {
                   {/* ENCHANT & ENHANCE SUB-TAB */}
                   {artifactSubTab === 'enchant' && (
                     <div className="space-y-2.5 lg:space-y-3 overflow-y-auto max-h-[60vh] lg:max-h-none pr-0.5">
-                      <div className="px-3 py-2 rounded-xl border border-purple-400/20 bg-purple-500/[0.05] text-[11px] font-sans text-purple-200/90">
+                      <div className="px-3 py-2 rounded-xl border border-purple-400/20 bg-purple-500/[0.05] text-[11px] font-sans text-[#4a3261]/90">
                         {tr(
                           lang,
                           '✦ 铭纹法则：仅【已装备】兵甲的附魔铭纹会计入人物战力面板；储物袋中未装备的铭纹暂不生效。',
@@ -4786,9 +5104,9 @@ export default function App() {
                         )}
                       </div>
                       {gearEntries.length === 0 ? (
-                        <div className="p-8 border border-dashed border-white/[0.08] rounded-2xl bg-[#0a0a14] text-center space-y-1.5">
-                          <p className="text-sm text-zinc-400">{tr(lang, '暂无可淬炼的武器或护甲', 'No weapons or armor to refine')}</p>
-                          <p className="text-xs text-zinc-600 font-sans">
+                        <div className="p-8 border border-dashed border-[#cfc0a7] rounded-2xl bg-[#fbf8f1] text-center space-y-1.5">
+                          <p className="text-sm text-[#574d3f]">{tr(lang, '暂无可淬炼的武器或护甲', 'No weapons or armor to refine')}</p>
+                          <p className="text-xs text-[#7d705e] font-sans">
                             {tr(lang, '可前往【图谱铸造】锻造兵甲，或在万宝坊市、秘境中获取装备。', 'Forge gear in the Forge tab, or obtain gear from the Market and Realms.')}
                           </p>
                         </div>
@@ -4822,20 +5140,20 @@ export default function App() {
                             const canCrystalEnch = enchantCrystalCount > 0 && S.stones >= 400;
 
                             return (
-                              <div key={id} className="p-3.5 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-col gap-3">
+                              <div key={id} className="p-3.5 lg:p-4 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] flex flex-col gap-3">
                                 <div className="flex items-start justify-between gap-2">
                                   <div className="min-w-0">
                                     <div className="flex items-center gap-1.5 flex-wrap">
                                       <span className={`text-[13px] lg:text-sm font-bold ${meta.color}`}>{itemName(lang, itemDef.id, itemDef.name)}</span>
-                                      {lv > 0 && <span className="text-xs text-sky-300 font-sans tabular-nums">+{lv}</span>}
-                                      <span className={`text-[11px] font-sans ${equipped ? 'text-amber-300' : 'text-zinc-500'}`}>
+                                      {lv > 0 && <span className="text-xs text-[#20596c] font-sans tabular-nums">+{lv}</span>}
+                                      <span className={`text-[11px] font-sans ${equipped ? 'text-[#7f5b1d]' : 'text-[#6b5f4f]'}`}>
                                         · {equipped ? tr(lang, '已装备', 'Equipped') : tr(lang, '储物袋', 'In Bag')}
                                       </span>
                                     </div>
-                                    <div className="text-xs text-zinc-400 font-sans mt-1 flex items-center gap-2 flex-wrap tabular-nums">
+                                    <div className="text-xs text-[#574d3f] font-sans mt-1 flex items-center gap-2 flex-wrap tabular-nums">
                                       <span>{statLabel} {scaledVal}</span>
                                       {ench && (
-                                        <span className={equipped ? 'text-purple-300' : 'text-zinc-500'}>
+                                        <span className={equipped ? 'text-[#583b73]' : 'text-[#6b5f4f]'}>
                                           · {tr(lang, '铭纹', 'Ench')} [{ench.type} +{ench.bonus}] ({equipped ? tr(lang, '生效中', 'Active') : tr(lang, '未装备', 'Inactive')})
                                         </span>
                                       )}
@@ -4850,10 +5168,10 @@ export default function App() {
                                     disabled={lv >= 10}
                                     className={`h-8 px-2 rounded-lg text-[11px] border transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
                                       lv >= 10
-                                        ? 'border-white/[0.05] text-zinc-600 cursor-not-allowed'
+                                        ? 'border-[#ded3bf] text-[#7d705e] cursor-not-allowed'
                                         : canUpgrade
-                                          ? 'border-sky-400/45 text-sky-200 bg-sky-500/10 hover:bg-sky-500/20'
-                                          : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
+                                          ? 'border-sky-400/45 text-[#1d4c5c] bg-sky-500/10 hover:bg-sky-500/20'
+                                          : 'border-[#d3c5ad] text-[#6b5f4f] hover:border-[#baa88b]'
                                     }`}
                                     title={lv >= 10 ? tr(lang, '已达最高强化等级', 'Max level') : tr(lang, `消耗${upMatName}×${upMatQty} + ${upStoneCost}灵石`, `Costs ${upMatName}×${upMatQty} + ${upStoneCost}`)}
                                   >
@@ -4864,8 +5182,8 @@ export default function App() {
                                     onClick={() => triggerEnchantment(id, 'enchant_stone')}
                                     className={`h-8 px-2 rounded-lg text-[11px] border transition-colors whitespace-nowrap cursor-pointer ${
                                       canStoneEnch
-                                        ? 'border-purple-400/40 text-purple-200 bg-purple-500/10 hover:bg-purple-500/20'
-                                        : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
+                                        ? 'border-[#a63a2a]/45 text-[#4a3261] bg-[#4a3560]/10 hover:bg-[#4a3560]/14'
+                                        : 'border-[#d3c5ad] text-[#6b5f4f] hover:border-[#baa88b]'
                                     }`}
                                     title={tr(lang, '消耗附魔石×1 + 150灵石（随机 +4~15）', 'Stone×1 + 150 (+4~15)')}
                                   >
@@ -4876,8 +5194,8 @@ export default function App() {
                                     onClick={() => triggerEnchantment(id, 'enchant_crystal')}
                                     className={`h-8 px-2 rounded-lg text-[11px] border transition-colors whitespace-nowrap cursor-pointer ${
                                       canCrystalEnch
-                                        ? 'border-amber-400/45 text-amber-200 bg-amber-500/10 hover:bg-amber-500/20'
-                                        : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
+                                        ? 'border-amber-400/45 text-[#6e4f19] bg-[#8f6b2e]/10 hover:bg-[#8f6b2e]/16'
+                                        : 'border-[#d3c5ad] text-[#6b5f4f] hover:border-[#baa88b]'
                                     }`}
                                     title={tr(lang, '消耗附魔水晶×1 + 400灵石（随机 +10~34）', 'Crystal×1 + 400 (+10~34)')}
                                   >
@@ -4892,10 +5210,22 @@ export default function App() {
                     </div>
                   )}
 
+                  {/* REFORGE AFFIX SUB-TAB */}
+                  {artifactSubTab === 'reforge' && (
+                    <ReforgePanel
+                      lang={lang}
+                      state={S}
+                      stoneCost={REFORGE_STONE_COST}
+                      oreCost={REFORGE_ORE_COST}
+                      ownedOre={countItem('ore_star_silver')}
+                      onReforge={handleReforgeItem}
+                    />
+                  )}
+
                   {/* TRIBULATION WEAPONS SUB-TAB */}
                   {artifactSubTab === 'tribulation' && (
                     <div className="space-y-3">
-                      <div className="p-3 rounded-xl border border-rose-500/20 bg-rose-500/[0.05] text-xs font-sans text-rose-200/90 flex flex-wrap items-center justify-between gap-2">
+                      <div className="p-3 rounded-xl border border-rose-500/20 bg-rose-500/[0.05] text-xs font-sans text-[#7d261a]/90 flex flex-wrap items-center justify-between gap-2">
                         <span>
                           {tr(
                             lang,
@@ -4903,7 +5233,7 @@ export default function App() {
                             'Unlocks at Nascent Soul (Realm 12). Each bound relic permanently boosts stats and grants +3% Breakthrough chance.'
                           )}
                         </span>
-                        <span className="tabular-nums text-amber-300 font-medium shrink-0">
+                        <span className="tabular-nums text-[#7f5b1d] font-medium shrink-0">
                           {tr(lang, `已祭炼 ${tribWeaponBonus.count}/${TRIBULATION_WEAPONS.length} · 破境 +${Math.round(tribWeaponBonus.btBonus * 100)}%`, `Bound ${tribWeaponBonus.count}/${TRIBULATION_WEAPONS.length} · BT +${Math.round(tribWeaponBonus.btBonus * 100)}%`)}
                         </span>
                       </div>
@@ -4917,32 +5247,32 @@ export default function App() {
                           return (
                             <div
                               key={tw.id}
-                              className={`p-4 border rounded-2xl bg-[#0a0a14] flex flex-col justify-between gap-3 ${
+                              className={`p-4 border rounded-2xl bg-[#fbf8f1] flex flex-col justify-between gap-3 ${
                                 owned
-                                  ? 'border-amber-400/50 bg-amber-500/[0.06]'
+                                  ? 'border-amber-400/50 bg-[#8f6b2e]/[0.08]'
                                   : unlocked
-                                    ? 'border-white/[0.08]'
-                                    : 'border-dashed border-white/[0.06] opacity-55'
+                                    ? 'border-[#cfc0a7]'
+                                    : 'border-dashed border-[#d8ccb7] opacity-55'
                               }`}
                             >
                               <div className="space-y-1.5">
                                 <div className="flex items-center justify-between gap-2">
-                                  <span className="text-sm font-bold text-amber-200 flex items-center gap-1.5">
-                                    <Crown size={14} className="text-amber-400" />
+                                  <span className="text-sm font-bold text-[#6e4f19] flex items-center gap-1.5">
+                                    <Crown size={14} className="text-[#8f6b2e]" />
                                     {lang === 'en' && twEn ? twEn.name : tw.name}
                                   </span>
                                   {owned && (
-                                    <span className="text-[11px] font-sans text-emerald-300">{tr(lang, '已认主', 'Bound')}</span>
+                                    <span className="text-[11px] font-sans text-[#24614f]">{tr(lang, '已认主', 'Bound')}</span>
                                   )}
                                 </div>
-                                <p className="text-xs text-zinc-400 font-sans">
+                                <p className="text-xs text-[#574d3f] font-sans">
                                   {lang === 'en' && twEn ? twEn.desc : tw.desc}
                                 </p>
                                 <div className="flex flex-wrap gap-2 text-[11px] font-sans pt-1 tabular-nums">
-                                  {tw.atk && <span className="text-rose-300">{tr(lang, '攻击', 'ATK')} +{tw.atk}</span>}
-                                  {tw.def && <span className="text-teal-300">{tr(lang, '防御', 'DEF')} +{tw.def}</span>}
-                                  {tw.hp && <span className="text-emerald-300">{tr(lang, '生命', 'HP')} +{tw.hp}</span>}
-                                  <span className="text-amber-300">{tr(lang, '破境', 'BT')} +3%</span>
+                                  {tw.atk && <span className="text-[#942f21]">{tr(lang, '攻击', 'ATK')} +{tw.atk}</span>}
+                                  {tw.def && <span className="text-[#246153]">{tr(lang, '防御', 'DEF')} +{tw.def}</span>}
+                                  {tw.hp && <span className="text-[#24614f]">{tr(lang, '生命', 'HP')} +{tw.hp}</span>}
+                                  <span className="text-[#7f5b1d]">{tr(lang, '破境', 'BT')} +3%</span>
                                 </div>
                               </div>
 
@@ -4952,10 +5282,10 @@ export default function App() {
                                 onClick={() => buyTribulationWeapon(tw)}
                                 className={`h-9 w-full rounded-xl border text-xs font-sans transition-colors cursor-pointer tabular-nums ${
                                   owned
-                                    ? 'border-emerald-400/30 text-emerald-300/80 cursor-default'
+                                    ? 'border-emerald-400/30 text-[#24614f]/80 cursor-default'
                                     : canBuy
-                                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                                      : 'border-white/[0.07] text-zinc-500 cursor-not-allowed'
+                                      ? 'border-amber-400/50 bg-[#8f6b2e]/14 text-[#6e4f19] hover:bg-amber-500/25'
+                                      : 'border-[#d3c5ad] text-[#6b5f4f] cursor-not-allowed'
                                 }`}
                               >
                                 {owned
@@ -5006,8 +5336,8 @@ export default function App() {
                       <div className={`p-3.5 lg:p-5 border border-rose-400/45 bg-gradient-to-b from-rose-950/25 to-[#0a0a14] rounded-2xl space-y-3.5 transition-shadow ${fxClass}`}>
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <Sword size={15} className="text-rose-400" />
-                            <span className="text-sm font-bold text-rose-200">
+                            <Sword size={15} className="text-[#a63a2a]" />
+                            <span className="text-sm font-bold text-[#7d261a]">
                               {activeBattle.isTower
                                 ? tr(lang, `妖塔第 ${activeBattle.towerFloor || 1} 层 · `, `Tower F${activeBattle.towerFloor || 1} · `)
                                 : activeBattle.isBoss
@@ -5015,11 +5345,11 @@ export default function App() {
                                 : tr(lang, '秘境交战 · ', 'Battle · ')}
                               {enemyDisplayName}
                             </span>
-                            <span className="text-xs font-sans text-zinc-400 tabular-nums">
+                            <span className="text-xs font-sans text-[#574d3f] tabular-nums">
                               {tr(lang, `第 ${activeBattle.round} 回合`, `Round ${activeBattle.round}`)}
                             </span>
                             {activeBattle.shieldTurns > 0 && (
-                              <span className="text-[11px] font-sans text-cyan-300">
+                              <span className="text-[11px] font-sans text-[#1f5c6b]">
                                 · {tr(lang, `金钟盾 ${activeBattle.shieldTurns} 回合`, `Shield ${activeBattle.shieldTurns}t`)}
                               </span>
                             )}
@@ -5030,8 +5360,8 @@ export default function App() {
                               onClick={() => setAutoBattle(prev => !prev)}
                               className={`h-7 px-3 rounded-lg border text-xs cursor-pointer transition-colors flex items-center gap-1 ${
                                 autoBattle
-                                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                                  : 'border-white/[0.1] text-zinc-400 hover:text-zinc-200 hover:border-amber-400/35'
+                                  ? 'border-amber-400/60 bg-[#8f6b2e]/16 text-[#6e4f19]'
+                                  : 'border-[#c7b79c] text-[#574d3f] hover:text-[#26211b] hover:border-amber-400/35'
                               }`}
                             >
                               <RefreshCw size={11} className={autoBattle ? 'animate-spin' : ''} />
@@ -5040,7 +5370,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={fleeBattle}
-                              className="h-7 px-3 rounded-lg border border-white/[0.1] hover:border-rose-400/40 text-xs text-zinc-400 hover:text-rose-300 cursor-pointer"
+                              className="h-7 px-3 rounded-lg border border-[#c7b79c] hover:border-rose-400/40 text-xs text-[#574d3f] hover:text-[#942f21] cursor-pointer"
                             >
                               {tr(lang, '遁逃', 'Flee')}
                             </button>
@@ -5051,28 +5381,28 @@ export default function App() {
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 font-sans">
                           <div className="space-y-1.5">
                             <div className="flex justify-between text-xs tabular-nums">
-                              <span className="text-emerald-300">{tr(lang, '本尊气血 / 灵力', 'You · HP / SP')}</span>
-                              <span className="text-zinc-300">{S.hp}/{maxHp} · {S.sp}/{maxSp}</span>
+                              <span className="text-[#24614f]">{tr(lang, '本尊气血 / 灵力', 'You · HP / SP')}</span>
+                              <span className="text-[#383128]">{S.hp}/{maxHp} · {S.sp}/{maxSp}</span>
                             </div>
-                            <div className="h-2 rounded-full bg-white/[0.06] overflow-hidden">
+                            <div className="h-2 rounded-full bg-[#e3d9c7] overflow-hidden">
                               <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-200" style={{ width: `${playerHpPct}%` }} />
                             </div>
-                            <div className="h-1.5 rounded-full bg-white/[0.06] overflow-hidden">
+                            <div className="h-1.5 rounded-full bg-[#e3d9c7] overflow-hidden">
                               <div className="h-full bg-gradient-to-r from-sky-500 to-indigo-400 transition-all duration-200" style={{ width: `${playerSpPct}%` }} />
                             </div>
                           </div>
                           <div className="space-y-1.5">
                             <div className="flex justify-between text-xs tabular-nums">
-                              <span className="text-rose-300">{enemyDisplayName}</span>
-                              <span className="text-zinc-300">{activeBattle.hp}/{activeBattle.maxHp}</span>
+                              <span className="text-[#942f21]">{enemyDisplayName}</span>
+                              <span className="text-[#383128]">{activeBattle.hp}/{activeBattle.maxHp}</span>
                             </div>
-                            <div className="h-2.5 rounded-full bg-white/[0.06] overflow-hidden">
+                            <div className="h-2.5 rounded-full bg-[#e3d9c7] overflow-hidden">
                               <div
                                 className="h-full bg-gradient-to-r from-rose-600 to-orange-400 transition-all duration-200"
                                 style={{ width: `${Math.max(0, Math.min(100, (activeBattle.hp / Math.max(1, activeBattle.maxHp)) * 100))}%` }}
                               />
                             </div>
-                            <div className="text-[11px] text-zinc-500 tabular-nums">
+                            <div className="text-[11px] text-[#6b5f4f] tabular-nums">
                               {tr(lang, `攻 ${activeBattle.atk} · 防 ${activeBattle.def} · 奖励 ${activeBattle.stoneReward}石 / ${activeBattle.cultReward}修为`, `ATK ${activeBattle.atk} · DEF ${activeBattle.def} · ${activeBattle.stoneReward}S / ${activeBattle.cultReward} Cult`)}
                             </div>
                           </div>
@@ -5083,10 +5413,10 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => performBattleAction('basic')}
-                            className="p-2 rounded-xl border border-white/[0.12] bg-white/[0.04] hover:bg-white/[0.09] text-left transition-colors cursor-pointer"
+                            className="p-2 rounded-xl border border-[#c1b094] bg-[#ebe2d2] hover:bg-white/[0.09] text-left transition-colors cursor-pointer"
                           >
-                            <div className="text-xs font-semibold text-zinc-100">{tr(lang, '普攻', 'Strike')}</div>
-                            <div className="text-[10px] text-sky-300 mt-0.5">+8 SP</div>
+                            <div className="text-xs font-semibold text-[#1f1c17]">{tr(lang, '普攻', 'Strike')}</div>
+                            <div className="text-[10px] text-[#20596c] mt-0.5">+8 SP</div>
                           </button>
                           {SKILLS.map(sk => {
                             const unlocked = S.realm >= sk.minRealm || S.skills.includes(sk.id);
@@ -5102,17 +5432,17 @@ export default function App() {
                                 onClick={() => performBattleAction(sk.id)}
                                 className={`p-2 rounded-xl border text-left transition-colors ${
                                   canCast
-                                    ? 'border-purple-400/40 bg-purple-500/12 hover:bg-purple-500/22 cursor-pointer'
+                                    ? 'border-[#a63a2a]/45 bg-purple-500/12 hover:bg-purple-500/22 cursor-pointer'
                                     : unlocked
-                                      ? 'border-white/[0.06] bg-white/[0.02] opacity-50 cursor-not-allowed'
-                                      : 'border-dashed border-white/[0.05] opacity-35 cursor-not-allowed'
+                                      ? 'border-[#d8ccb7] bg-[#f3ece0]/75 opacity-50 cursor-not-allowed'
+                                      : 'border-dashed border-[#ded3bf] opacity-35 cursor-not-allowed'
                                 }`}
                                 title={lang === 'en' ? (SKILL_EN[sk.id]?.desc || sk.desc) : sk.desc}
                               >
-                                <div className="text-[11px] font-semibold text-zinc-100 truncate">
+                                <div className="text-[11px] font-semibold text-[#1f1c17] truncate">
                                   {skName}{unlocked ? ` · ${lv}` : ''}
                                 </div>
-                                <div className="text-[10px] text-zinc-400 mt-0.5 tabular-nums truncate">
+                                <div className="text-[10px] text-[#574d3f] mt-0.5 tabular-nums truncate">
                                   {unlocked ? `${cost} SP` : realmLabel(lang, sk.minRealm, REALMS[sk.minRealm].name)}
                                 </div>
                               </button>
@@ -5123,7 +5453,7 @@ export default function App() {
                         {/* Mid-Battle Healing & Spirit Pills */}
                         {availableBattlePills.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5 pt-1 font-sans">
-                            <span className="text-[11px] text-zinc-500 mr-1">{tr(lang, '丹药:', 'Pills:')}</span>
+                            <span className="text-[11px] text-[#6b5f4f] mr-1">{tr(lang, '丹药:', 'Pills:')}</span>
                             {availableBattlePills.map(({ def, qty }) => {
                               const isHeal = def.effect === 'heal';
                               const isFull = def.effect === 'fullHeal';
@@ -5134,10 +5464,10 @@ export default function App() {
                                   onClick={() => useBattlePill(def.id)}
                                   className={`h-7 px-2.5 rounded-lg border text-[11px] cursor-pointer transition-colors tabular-nums ${
                                     isFull
-                                      ? 'border-amber-400/45 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20'
+                                      ? 'border-amber-400/45 bg-[#8f6b2e]/10 text-[#6e4f19] hover:bg-[#8f6b2e]/16'
                                       : isHeal
-                                        ? 'border-emerald-400/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20'
-                                        : 'border-sky-400/40 bg-sky-500/10 text-sky-200 hover:bg-sky-500/20'
+                                        ? 'border-emerald-400/40 bg-[#2e6f5e]/10 text-[#1e5444] hover:bg-[#2e6f5e]/16'
+                                        : 'border-sky-400/40 bg-sky-500/10 text-[#1d4c5c] hover:bg-sky-500/20'
                                   }`}
                                   title={itemDesc(lang, def.id, def.desc)}
                                 >
@@ -5149,20 +5479,20 @@ export default function App() {
                         )}
 
                         {/* Battle Feed */}
-                        <div className="p-2.5 rounded-xl bg-black/35 border border-white/[0.05] space-y-1 text-xs font-sans max-h-24 overflow-y-auto">
+                        <div className="p-2.5 rounded-xl bg-black/35 border border-[#ded3bf] space-y-1 text-xs font-sans max-h-24 overflow-y-auto">
                           {activeBattle.battleLog.map((entry, idx) => (
                             <div
                               key={idx}
                               className={
                                 entry.tone === 'player'
-                                  ? 'text-amber-200'
+                                  ? 'text-[#6e4f19]'
                                   : entry.tone === 'enemy'
-                                    ? 'text-rose-300'
+                                    ? 'text-[#942f21]'
                                     : entry.tone === 'heal'
-                                      ? 'text-emerald-300'
+                                      ? 'text-[#24614f]'
                                       : entry.tone === 'gold'
-                                        ? 'text-yellow-300 font-medium'
-                                        : 'text-zinc-400'
+                                        ? 'text-[#806019] font-medium'
+                                        : 'text-[#574d3f]'
                               }
                             >
                               {entry.text}
@@ -5174,14 +5504,14 @@ export default function App() {
                   })()}
 
                   {/* Adventure Sub-tabs: Secret Zones | Endless Demon Tower */}
-                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06] font-sans w-fit">
+                  <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#efe7d8] border border-[#d8ccb7] font-sans w-fit">
                     <button
                       type="button"
                       onClick={() => setAdventureSubTab('zones')}
                       className={`h-8 px-4 rounded-lg text-xs font-semibold transition cursor-pointer ${
                         adventureSubTab === 'zones'
-                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/35'
-                          : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                          ? 'bg-[#8f6b2e]/16 text-[#6e4f19] border border-amber-400/35'
+                          : 'text-[#574d3f] hover:text-[#26211b] border border-transparent'
                       }`}
                     >
                       {tr(lang, '秘境探索', 'Secret Zones')}
@@ -5191,8 +5521,8 @@ export default function App() {
                       onClick={() => setAdventureSubTab('tower')}
                       className={`h-8 px-4 rounded-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
                         adventureSubTab === 'tower'
-                          ? 'bg-rose-500/20 text-rose-200 border border-rose-400/35'
-                          : 'text-zinc-400 hover:text-zinc-200 border border-transparent'
+                          ? 'bg-[#a63a2a]/16 text-[#7d261a] border border-rose-400/35'
+                          : 'text-[#574d3f] hover:text-[#26211b] border border-transparent'
                       }`}
                     >
                       <Flame size={12} />
@@ -5214,11 +5544,11 @@ export default function App() {
                   {adventureSubTab === 'zones' && S.curZone !== -1 && !activeBattle && (
                     <div className="p-3.5 lg:p-5 border border-amber-400/40 bg-amber-500/[0.04] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 lg:gap-4">
                       <div>
-                        <div className="text-sm font-bold text-amber-300">
+                        <div className="text-sm font-bold text-[#7f5b1d]">
                           {tr(lang, '正在探索 · ', 'Exploring · ')}
                           {lang === 'en' ? (ZONE_EN[S.curZone]?.name || ZONES[S.curZone].name) : ZONES[S.curZone].name}
                         </div>
-                        <div className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
+                        <div className="text-xs text-[#574d3f] font-sans mt-0.5 lg:mt-1 tabular-nums">
                           {tr(
                             lang,
                             `第 ${S.zoneFloor + 1} / ${ZONES[S.curZone].floors} 层 · 每次消耗 15 神识体力`,
@@ -5232,8 +5562,8 @@ export default function App() {
                           onClick={() => setAutoBattle(prev => !prev)}
                           className={`h-9 lg:h-10 px-3 rounded-xl border text-xs cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                             autoBattle
-                              ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
-                              : 'border-white/[0.1] text-zinc-300 hover:border-amber-400/40'
+                              ? 'border-amber-400/60 bg-[#8f6b2e]/16 text-[#6e4f19]'
+                              : 'border-[#c7b79c] text-[#383128] hover:border-amber-400/40'
                           }`}
                         >
                           <RefreshCw size={12} className={autoBattle ? 'animate-spin' : ''} />
@@ -5241,7 +5571,7 @@ export default function App() {
                         </button>
                         <button
                           onClick={cmdAdventure}
-                          className="h-9 lg:h-10 px-4 lg:px-5 rounded-xl border border-amber-400/60 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs lg:text-[13px] font-semibold cursor-pointer whitespace-nowrap"
+                          className="h-9 lg:h-10 px-4 lg:px-5 rounded-xl border border-amber-400/60 bg-[#8f6b2e]/14 hover:bg-amber-500/25 text-[#6e4f19] text-xs lg:text-[13px] font-semibold cursor-pointer whitespace-nowrap"
                         >
                           {tr(lang, '深入探索', 'Explore')}
                         </button>
@@ -5252,7 +5582,7 @@ export default function App() {
                             setS(prev => ({ ...prev, curZone: -1, zoneFloor: 0 }));
                             addLog(tr(lang, '撤回法旨，返回本源仙洞。', 'Left the zone and returned to your cave.'), 'system');
                           }}
-                          className="h-9 lg:h-10 px-3.5 lg:px-4 rounded-xl border border-white/[0.08] hover:border-rose-400/40 text-zinc-400 hover:text-rose-300 text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
+                          className="h-9 lg:h-10 px-3.5 lg:px-4 rounded-xl border border-[#cfc0a7] hover:border-rose-400/40 text-[#574d3f] hover:text-[#942f21] text-xs lg:text-[13px] cursor-pointer whitespace-nowrap"
                         >
                           {tr(lang, '撤离', 'Leave')}
                         </button>
@@ -5280,14 +5610,14 @@ export default function App() {
                           className={`p-3.5 lg:p-4 border rounded-2xl text-left flex items-center justify-between gap-3 transition-colors ${
                             unlocked
                               ? active
-                                ? 'border-amber-400/50 bg-amber-500/[0.06] text-amber-200 cursor-pointer'
-                                : 'border-white/[0.07] bg-[#0a0a14] hover:border-white/20 text-zinc-200 cursor-pointer'
-                              : 'border-dashed border-white/[0.05] opacity-40 text-zinc-500 cursor-not-allowed'
+                                ? 'border-amber-400/50 bg-[#8f6b2e]/[0.08] text-[#6e4f19] cursor-pointer'
+                                : 'border-[#d3c5ad] bg-[#fbf8f1] hover:border-[#b4a182] text-[#26211b] cursor-pointer'
+                              : 'border-dashed border-[#ded3bf] opacity-40 text-[#6b5f4f] cursor-not-allowed'
                           }`}
                         >
                           <div className="min-w-0">
                             <p className="text-sm font-bold">{lang === 'en' && zEn ? zEn.name : z.name}</p>
-                            <p className="text-xs text-zinc-500 font-sans mt-0.5 truncate">{lang === 'en' && zEn ? zEn.desc : z.desc}</p>
+                            <p className="text-xs text-[#6b5f4f] font-sans mt-0.5 truncate">{lang === 'en' && zEn ? zEn.desc : z.desc}</p>
                           </div>
                           <span className="text-xs font-sans shrink-0 tabular-nums">
                             {unlocked ? (active ? tr(lang, '探索中', 'Active') : `${z.floors}${tr(lang, '层 · 进入', 'F · Enter')}`) : `${tr(lang, '需 ', 'Req ')}${realmLabel(lang, z.minRealm, REALMS[z.minRealm].name)}`}
@@ -5299,13 +5629,13 @@ export default function App() {
                   )}
 
                   {/* Combat Skills Codex & Upgrades */}
-                  <div className="p-3.5 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] space-y-2.5">
+                  <div className="p-3.5 lg:p-4 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <h4 className="text-xs lg:text-[13px] font-bold text-[#c4b0ff] flex items-center gap-1.5 tracking-wider">
-                        <Zap size={13} className="text-[#a88aff]" />
+                      <h4 className="text-xs lg:text-[13px] font-bold text-[#a63a2a] flex items-center gap-1.5 tracking-wider">
+                        <Zap size={13} className="text-[#a63a2a]" />
                         <span>{tr(lang, '斗法功法 · 升级研习', 'Combat Skills')}</span>
                       </h4>
-                      <span className="text-[11px] font-sans text-zinc-500 tabular-nums">
+                      <span className="text-[11px] font-sans text-[#6b5f4f] tabular-nums">
                         {tr(lang, '灵石', 'Stones')}: {S.stones}
                       </span>
                     </div>
@@ -5319,19 +5649,19 @@ export default function App() {
                           <div
                             key={sk.id}
                             className={`p-2.5 rounded-xl border flex flex-col justify-between gap-2 ${
-                              unlocked ? 'border-white/[0.07] bg-white/[0.02]' : 'border-dashed border-white/[0.05] opacity-45'
+                              unlocked ? 'border-[#d3c5ad] bg-[#f3ece0]/75' : 'border-dashed border-[#ded3bf] opacity-45'
                             }`}
                           >
                             <div className="min-w-0">
                               <div className="flex items-center justify-between gap-1">
-                                <span className="text-xs font-semibold text-zinc-200 truncate">
+                                <span className="text-xs font-semibold text-[#26211b] truncate">
                                   {lang === 'en' && skEn ? skEn.name : sk.name}
                                 </span>
-                                <span className="text-[10px] text-purple-300 shrink-0 tabular-nums">
+                                <span className="text-[10px] text-[#583b73] shrink-0 tabular-nums">
                                   {unlocked ? `Lv.${lv}` : tr(lang, '未悟', 'Lock')}
                                 </span>
                               </div>
-                              <p className="text-[10px] text-zinc-500 mt-0.5 truncate">
+                              <p className="text-[10px] text-[#6b5f4f] mt-0.5 truncate">
                                 {lang === 'en' && skEn ? skEn.desc : sk.desc} · {sk.spCost} SP
                               </p>
                             </div>
@@ -5342,16 +5672,16 @@ export default function App() {
                                 onClick={() => upgradeSkill(sk.id)}
                                 className={`h-7 rounded-lg text-[10px] border transition-colors cursor-pointer tabular-nums ${
                                   lv >= sk.maxLevel
-                                    ? 'border-emerald-400/25 text-emerald-300/75 cursor-default'
+                                    ? 'border-emerald-400/25 text-[#24614f]/75 cursor-default'
                                     : S.stones >= upCost
-                                      ? 'border-purple-400/40 bg-purple-500/12 text-purple-200 hover:bg-purple-500/22'
-                                      : 'border-white/[0.06] text-zinc-500 cursor-not-allowed'
+                                      ? 'border-[#a63a2a]/45 bg-purple-500/12 text-[#4a3261] hover:bg-purple-500/22'
+                                      : 'border-[#d8ccb7] text-[#6b5f4f] cursor-not-allowed'
                                 }`}
                               >
                                 {lv >= sk.maxLevel ? tr(lang, '已圆满', 'MAX') : `${tr(lang, '参悟', 'Up')} (${upCost})`}
                               </button>
                             ) : (
-                              <span className="text-[10px] text-zinc-600 text-center py-1">
+                              <span className="text-[10px] text-[#7d705e] text-center py-1">
                                 {tr(lang, `需 ${REALMS[sk.minRealm].name}`, `Req ${REALMS[sk.minRealm].name}`)}
                               </span>
                             )}
@@ -5372,7 +5702,7 @@ export default function App() {
               return (
                 <div className="max-w-5xl w-full mx-auto space-y-3.5 lg:space-y-6">
                   {/* Mobile Sub-Screen Selector */}
-                  <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.06] font-sans">
+                  <div className="lg:hidden grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#ebe2d2] border border-[#d8ccb7] font-sans">
                     {([
                       { key: 'heart', label: '道心凝练' },
                       { key: 'spirit', label: `天地灵宝 (${S.spiritItems.length})` },
@@ -5383,8 +5713,8 @@ export default function App() {
                         onClick={() => { playSound('click', isMuted); setDaoMobileSub(sub.key); }}
                         className={`h-9 px-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                           daoMobileSub === sub.key
-                            ? 'bg-pink-500/20 text-pink-200'
-                            : 'text-zinc-400 hover:text-zinc-200'
+                            ? 'bg-pink-500/20 text-[#70293d]'
+                            : 'text-[#574d3f] hover:text-[#26211b]'
                         }`}
                       >
                         {sub.label}
@@ -5394,10 +5724,10 @@ export default function App() {
 
                   {/* Dao Heart Section */}
                   <div className={`${daoMobileSub === 'heart' ? 'block' : 'hidden'} lg:block space-y-3 lg:space-y-4`}>
-                    <div className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-wrap justify-between items-center gap-2.5 lg:gap-3">
+                    <div className="p-3.5 lg:p-5 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] flex flex-wrap justify-between items-center gap-2.5 lg:gap-3">
                       <div className="min-w-0">
-                        <h4 className="text-sm font-bold text-pink-300 tracking-wider">{tr(lang, '道心凝练', 'Dao Heart')}</h4>
-                        <p className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
+                        <h4 className="text-sm font-bold text-[#853149] tracking-wider">{tr(lang, '道心凝练', 'Dao Heart')}</h4>
+                        <p className="text-xs text-[#574d3f] font-sans mt-0.5 lg:mt-1 tabular-nums">
                           {tr(lang, `悟道感悟 ${S.daoComprehend} · 当前道心：`, `Insights ${S.daoComprehend} · Heart: `)}
                           {S.daoHeart ? (lang === 'en' ? (DAO_HEART_EN[S.daoHeart]?.name || DAO_HEART.find(x => x.id === S.daoHeart)?.name) : DAO_HEART.find(x => x.id === S.daoHeart)?.name) : tr(lang, '未定心', 'Unset')}
                         </p>
@@ -5405,7 +5735,7 @@ export default function App() {
                       {!S.daoHeart && (
                         <button
                           onClick={cmdDaoMeditate}
-                          className="h-8 lg:h-9 px-3.5 lg:px-4 rounded-xl border border-pink-400/35 bg-pink-500/10 hover:bg-pink-500/20 text-pink-200 text-xs lg:text-[13px] font-sans cursor-pointer whitespace-nowrap"
+                          className="h-8 lg:h-9 px-3.5 lg:px-4 rounded-xl border border-pink-400/35 bg-pink-500/10 hover:bg-pink-500/20 text-[#70293d] text-xs lg:text-[13px] font-sans cursor-pointer whitespace-nowrap"
                         >
                           {tr(lang, '静坐悟道', 'Comprehend')}
                         </button>
@@ -5423,17 +5753,17 @@ export default function App() {
                             onClick={() => { if (!S.daoHeart) lockDaoHeart(dh.id); }}
                             className={`p-3 lg:p-4 border rounded-2xl text-left transition-colors ${
                               active
-                                ? 'border-amber-400/60 bg-amber-500/10 text-amber-200'
+                                ? 'border-amber-400/60 bg-[#8f6b2e]/10 text-[#6e4f19]'
                                 : S.daoHeart
-                                  ? 'border-white/[0.04] opacity-40 text-zinc-500 cursor-not-allowed'
-                                  : 'border-white/[0.07] bg-[#0a0a14] hover:border-pink-400/40 text-zinc-200 cursor-pointer'
+                                  ? 'border-[#e3d9c7] opacity-40 text-[#6b5f4f] cursor-not-allowed'
+                                  : 'border-[#d3c5ad] bg-[#fbf8f1] hover:border-pink-400/40 text-[#26211b] cursor-pointer'
                             }`}
                           >
                             <div className="flex justify-between items-center gap-1">
                               <span className="text-[13px] lg:text-sm font-bold truncate">{lang === 'en' && dhEn ? dhEn.name : dh.name}</span>
-                              {active && <span className="text-[11px] lg:text-xs text-amber-300 font-sans shrink-0">{tr(lang, '已定', 'Set')}</span>}
+                              {active && <span className="text-[11px] lg:text-xs text-[#7f5b1d] font-sans shrink-0">{tr(lang, '已定', 'Set')}</span>}
                             </div>
-                            <p className="text-[11px] lg:text-xs text-zinc-500 font-sans mt-1 lg:mt-1.5 leading-snug lg:leading-relaxed line-clamp-2 lg:line-clamp-none">{lang === 'en' && dhEn ? dhEn.desc : dh.desc}</p>
+                            <p className="text-[11px] lg:text-xs text-[#6b5f4f] font-sans mt-1 lg:mt-1.5 leading-snug lg:leading-relaxed line-clamp-2 lg:line-clamp-none">{lang === 'en' && dhEn ? dhEn.desc : dh.desc}</p>
                           </button>
                         );
                       })}
@@ -5441,19 +5771,19 @@ export default function App() {
                   </div>
 
                   {/* Spirit Items Section */}
-                  <div className={`${daoMobileSub === 'spirit' ? 'block' : 'hidden'} lg:block lg:pt-4 lg:border-t lg:border-white/[0.06] space-y-3 lg:space-y-3.5`}>
+                  <div className={`${daoMobileSub === 'spirit' ? 'block' : 'hidden'} lg:block lg:pt-4 lg:border-t lg:border-[#d8ccb7] space-y-3 lg:space-y-3.5`}>
                     <div className="flex justify-between items-center gap-2">
-                      <h4 className="text-sm font-semibold text-emerald-300 tracking-wider">{tr(lang, '天地灵宝', 'Spirit Treasures')}</h4>
+                      <h4 className="text-sm font-semibold text-[#24614f] tracking-wider">{tr(lang, '天地灵宝', 'Spirit Treasures')}</h4>
                       <button
                         onClick={harvestSpiritDew}
-                        className="h-9 px-3.5 lg:px-4 rounded-xl border border-emerald-400/35 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-200 text-xs lg:text-[13px] font-sans cursor-pointer whitespace-nowrap"
+                        className="h-9 px-3.5 lg:px-4 rounded-xl border border-emerald-400/35 bg-[#2e6f5e]/10 hover:bg-[#2e6f5e]/16 text-[#1e5444] text-xs lg:text-[13px] font-sans cursor-pointer whitespace-nowrap"
                       >
                         {tr(lang, '十里寻露 (15 体力)', 'Gather Dew (15 E)')}
                       </button>
                     </div>
 
                     {S.spiritItems.length === 0 ? (
-                      <div className="py-5 px-5 rounded-2xl border border-dashed border-white/[0.08] text-center text-[13px] text-zinc-500 font-sans">
+                      <div className="py-5 px-5 rounded-2xl border border-dashed border-[#cfc0a7] text-center text-[13px] text-[#6b5f4f] font-sans">
                         {tr(lang, '暂无天材地宝，点击“十里寻露”外出搜寻。', 'No spirit treasures yet. Click Gather Dew to search.')}
                       </div>
                     ) : (
@@ -5465,14 +5795,14 @@ export default function App() {
                             const siEn = SPIRIT_ITEM_EN[si.id];
                             const inMobileSpiritPage = idx >= safeSpiritPage * spiritPageSize && idx < (safeSpiritPage + 1) * spiritPageSize;
                             return (
-                              <div key={idx} className={`${inMobileSpiritPage ? 'flex' : 'hidden lg:flex'} p-3.5 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] justify-between items-center gap-3`}>
+                              <div key={idx} className={`${inMobileSpiritPage ? 'flex' : 'hidden lg:flex'} p-3.5 lg:p-4 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] justify-between items-center gap-3`}>
                                 <div className="min-w-0">
-                                  <p className="text-sm font-bold text-zinc-200 truncate">{lang === 'en' && siEn ? siEn.name : itemDef.name} ×{si.qty}</p>
-                                  <p className="text-xs text-zinc-500 font-sans truncate mt-0.5">{lang === 'en' && siEn ? siEn.desc : itemDef.desc}</p>
+                                  <p className="text-sm font-bold text-[#26211b] truncate">{lang === 'en' && siEn ? siEn.name : itemDef.name} ×{si.qty}</p>
+                                  <p className="text-xs text-[#6b5f4f] font-sans truncate mt-0.5">{lang === 'en' && siEn ? siEn.desc : itemDef.desc}</p>
                                 </div>
                                 <button
                                   onClick={() => refineSpiritItem(si.id, idx)}
-                                  className="h-9 px-3.5 rounded-xl border border-emerald-400/30 text-emerald-300 hover:bg-emerald-500/10 text-xs lg:text-[13px] font-sans shrink-0 cursor-pointer whitespace-nowrap"
+                                  className="h-9 px-3.5 rounded-xl border border-emerald-400/30 text-[#24614f] hover:bg-[#2e6f5e]/10 text-xs lg:text-[13px] font-sans shrink-0 cursor-pointer whitespace-nowrap"
                                 >
                                   {tr(lang, '炼化', 'Refine')}
                                 </button>
@@ -5487,17 +5817,17 @@ export default function App() {
                               type="button"
                               disabled={safeSpiritPage === 0}
                               onClick={() => setSpiritPage(p => Math.max(0, p - 1))}
-                              className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                              className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                             >
                               <ChevronLeft size={14} />
                               <span>上一页</span>
                             </button>
-                            <span className="text-zinc-500 tabular-nums">{safeSpiritPage + 1} / {totalSpiritPages}</span>
+                            <span className="text-[#6b5f4f] tabular-nums">{safeSpiritPage + 1} / {totalSpiritPages}</span>
                             <button
                               type="button"
                               disabled={safeSpiritPage >= totalSpiritPages - 1}
                               onClick={() => setSpiritPage(p => Math.min(totalSpiritPages - 1, p + 1))}
-                              className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                              className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                             >
                               <span>下一页</span>
                               <ChevronRight size={14} />
@@ -5547,8 +5877,8 @@ export default function App() {
 
               return (
                 <div className="max-w-5xl w-full mx-auto space-y-3 lg:space-y-4">
-                  <div className="p-3 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-wrap items-center justify-between gap-2 font-sans">
-                    <div className="text-xs text-zinc-400 tabular-nums">
+                  <div className="p-3 lg:p-4 border border-[#d3c5ad] rounded-2xl bg-[#fbf8f1] flex flex-wrap items-center justify-between gap-2 font-sans">
+                    <div className="text-xs text-[#574d3f] tabular-nums">
                       {tr(lang, `已达成 ${ACHIEVEMENTS.filter(a => isAchDone(a.id)).length}/${ACHIEVEMENTS.length} · 已领取 ${claimed.length}`, `Unlocked ${ACHIEVEMENTS.filter(a => isAchDone(a.id)).length}/${ACHIEVEMENTS.length} · Claimed ${claimed.length}`)}
                     </div>
                     <button
@@ -5557,8 +5887,8 @@ export default function App() {
                       onClick={() => claimAllAchievements(claimable)}
                       className={`h-8 px-3.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors tabular-nums ${
                         claimable.length > 0
-                          ? 'border-amber-400/55 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                          : 'border-white/[0.06] text-zinc-600 cursor-not-allowed'
+                          ? 'border-amber-400/55 bg-[#8f6b2e]/14 text-[#6e4f19] hover:bg-amber-500/25'
+                          : 'border-[#d8ccb7] text-[#7d705e] cursor-not-allowed'
                       }`}
                     >
                       {claimable.length > 0
@@ -5578,9 +5908,9 @@ export default function App() {
                         <div key={ach.id} className={`${inMobilePage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border rounded-2xl items-center justify-between gap-3 ${
                           done
                             ? isClaimed
-                              ? 'border-emerald-400/25 bg-emerald-500/[0.03] text-zinc-200'
-                              : 'border-amber-400/45 bg-amber-500/[0.06] text-amber-100'
-                            : 'border-white/[0.05] opacity-45 text-zinc-500'
+                              ? 'border-emerald-400/25 bg-emerald-500/[0.03] text-[#26211b]'
+                              : 'border-amber-400/45 bg-[#8f6b2e]/[0.08] text-[#5e4315]'
+                            : 'border-[#ded3bf] opacity-45 text-[#6b5f4f]'
                         }`}>
                           <div className="flex items-center gap-3 lg:gap-3.5 min-w-0">
                             <span className="text-lg lg:text-xl shrink-0">{ach.icon}</span>
@@ -5591,20 +5921,20 @@ export default function App() {
                           </div>
                           {done ? (
                             isClaimed ? (
-                              <span className="text-[11px] text-emerald-300/80 font-sans shrink-0 tabular-nums">
+                              <span className="text-[11px] text-[#24614f]/80 font-sans shrink-0 tabular-nums">
                                 {tr(lang, '已领取', 'Claimed')}
                               </span>
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => claimAchievement(ach.id, ach.reward)}
-                                className="h-7 px-3 rounded-lg border border-amber-400/55 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 text-xs font-sans font-medium shrink-0 cursor-pointer tabular-nums"
+                                className="h-7 px-3 rounded-lg border border-amber-400/55 bg-[#8f6b2e]/16 hover:bg-amber-500/30 text-[#6e4f19] text-xs font-sans font-medium shrink-0 cursor-pointer tabular-nums"
                               >
                                 {tr(lang, `领取 +${ach.reward}`, `Claim +${ach.reward}`)}
                               </button>
                             )
                           ) : (
-                            <span className="text-[11px] font-sans shrink-0 tabular-nums text-zinc-500">
+                            <span className="text-[11px] font-sans shrink-0 tabular-nums text-[#6b5f4f]">
                               +{ach.reward}
                             </span>
                           )}
@@ -5619,17 +5949,17 @@ export default function App() {
                         type="button"
                         disabled={safeAchievePage === 0}
                         onClick={() => setAchievePage(p => Math.max(0, p - 1))}
-                        className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                        className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                       >
                         <ChevronLeft size={14} />
                         <span>{tr(lang, '上一页', 'Prev')}</span>
                       </button>
-                      <span className="text-zinc-500 tabular-nums">{safeAchievePage + 1} / {totalAchievePages}</span>
+                      <span className="text-[#6b5f4f] tabular-nums">{safeAchievePage + 1} / {totalAchievePages}</span>
                       <button
                         type="button"
                         disabled={safeAchievePage >= totalAchievePages - 1}
                         onClick={() => setAchievePage(p => Math.min(totalAchievePages - 1, p + 1))}
-                        className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                        className="h-8 px-3 rounded-lg border border-[#cfc0a7] bg-[#f3ece0]/75 text-[#383128] disabled:opacity-35 cursor-pointer flex items-center gap-1"
                       >
                         <span>{tr(lang, '下一页', 'Next')}</span>
                         <ChevronRight size={14} />
@@ -5648,13 +5978,13 @@ export default function App() {
               return (
                 <div className="max-w-5xl w-full mx-auto space-y-3.5 lg:space-y-5">
                   {/* Segmented Sub-Tab Control */}
-                  <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-white/[0.04] border border-white/[0.06] font-sans">
+                  <div className="inline-flex items-center gap-1.5 p-1 rounded-xl bg-[#ebe2d2] border border-[#d8ccb7] font-sans">
                     <button
                       onClick={() => { playSound('click', isMuted); setCompanionSubTab('relations'); }}
                       className={`h-8 lg:h-9 px-3.5 lg:px-4 rounded-lg text-xs lg:text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap ${
                         companionSubTab === 'relations'
-                          ? 'bg-[#a88aff]/20 text-[#d6c8ff]'
-                          : 'text-zinc-400 hover:text-zinc-200'
+                          ? 'bg-[#a63a2a]/14 text-[#7d281c]'
+                          : 'text-[#574d3f] hover:text-[#26211b]'
                       }`}
                     >
                       八荒仙友
@@ -5663,8 +5993,8 @@ export default function App() {
                       onClick={() => { playSound('click', isMuted); setCompanionSubTab('pets'); }}
                       className={`h-8 lg:h-9 px-3.5 lg:px-4 rounded-lg text-xs lg:text-[13px] font-medium transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
                         companionSubTab === 'pets'
-                          ? 'bg-purple-500/20 text-purple-200'
-                          : 'text-zinc-400 hover:text-zinc-200'
+                          ? 'bg-[#4a3560]/14 text-[#4a3261]'
+                          : 'text-[#574d3f] hover:text-[#26211b]'
                       }`}
                     >
                       <Feather size={14} />
@@ -5687,10 +6017,10 @@ export default function App() {
                               onClick={() => { playSound('click', isMuted); setCompanionMobileIdx(idx); }}
                               className={`h-9 px-1.5 rounded-xl border text-xs font-medium truncate cursor-pointer flex items-center justify-center gap-1 ${
                                 selected
-                                  ? 'border-[#a88aff]/60 bg-[#a88aff]/15 text-[#e4dcff]'
+                                  ? 'border-[#a63a2a]/60 bg-[#a63a2a]/12 text-[#7d281c]'
                                   : isAcc
-                                    ? 'border-amber-400/35 bg-amber-500/[0.05] text-amber-200'
-                                    : 'border-white/[0.07] bg-white/[0.02] text-zinc-400'
+                                    ? 'border-amber-400/35 bg-[#8f6b2e]/[0.07] text-[#6e4f19]'
+                                    : 'border-[#d3c5ad] bg-[#f3ece0]/75 text-[#574d3f]'
                               }`}
                             >
                               <span>{comp.avatar}</span>
@@ -5708,31 +6038,31 @@ export default function App() {
                           <div key={comp.id} className={`${visibleOnMobile ? 'flex' : 'hidden lg:flex'} p-4 lg:p-5 border rounded-2xl flex-col md:flex-row gap-3.5 lg:gap-4 justify-between ${
                             isAccompanying
                               ? 'border-amber-400/45 bg-amber-500/[0.04]'
-                              : 'border-white/[0.07] bg-[#0a0a14]'
+                              : 'border-[#d3c5ad] bg-[#fbf8f1]'
                           }`}>
                             <div className="flex gap-3.5 lg:gap-4 items-start flex-1 min-w-0">
                               <div className={`w-12 h-12 lg:w-14 lg:h-14 rounded-full flex items-center justify-center text-xl lg:text-2xl border shrink-0 ${
-                                isAccompanying ? 'bg-amber-500/15 border-amber-400/60' : 'bg-white/[0.03] border-white/[0.08]'
+                                isAccompanying ? 'bg-[#8f6b2e]/14 border-amber-400/60' : 'bg-[#efe7d8] border-[#cfc0a7]'
                               }`}>
                                 {comp.avatar}
                               </div>
                               <div className="space-y-1.5 lg:space-y-2 flex-1 min-w-0">
                                 <div className="flex items-center gap-2 flex-wrap">
-                                  <h4 className="text-sm font-bold text-zinc-100">{lang === 'en' && rEn ? rEn.name : comp.name}</h4>
-                                  <span className="text-xs text-zinc-500 font-sans">
+                                  <h4 className="text-sm font-bold text-[#1f1c17]">{lang === 'en' && rEn ? rEn.name : comp.name}</h4>
+                                  <span className="text-xs text-[#6b5f4f] font-sans">
                                     · {lang === 'en' && rEn ? `${rEn.type} · Likes ${rEn.likes}` : `${comp.type} · 偏好 ${comp.likes}`}
                                   </span>
                                 </div>
-                                <p className="text-xs text-zinc-400 font-sans leading-relaxed line-clamp-2 lg:line-clamp-none">{lang === 'en' && COMPANION_DESC_EN[comp.id] ? COMPANION_DESC_EN[comp.id].desc : comp.desc}</p>
-                                <div className="text-xs text-[#c4b0ff] font-sans">{tr(lang, '羁绊：', 'Bond: ')}{lang === 'en' && COMPANION_DESC_EN[comp.id] ? COMPANION_DESC_EN[comp.id].bonusDesc : comp.bonusDesc}</div>
+                                <p className="text-xs text-[#574d3f] font-sans leading-relaxed line-clamp-2 lg:line-clamp-none">{lang === 'en' && COMPANION_DESC_EN[comp.id] ? COMPANION_DESC_EN[comp.id].desc : comp.desc}</p>
+                                <div className="text-xs text-[#a63a2a] font-sans">{tr(lang, '羁绊：', 'Bond: ')}{lang === 'en' && COMPANION_DESC_EN[comp.id] ? COMPANION_DESC_EN[comp.id].bonusDesc : comp.bonusDesc}</div>
                                 <div className="flex items-center gap-2.5 pt-0.5 lg:pt-1 max-w-sm font-sans">
-                                  <div className="flex-1 h-2 bg-white/[0.05] rounded-full overflow-hidden">
+                                  <div className="flex-1 h-2 bg-[#e7dece] rounded-full overflow-hidden">
                                     <div
-                                      className="h-full bg-[#a88aff] rounded-full transition-all duration-300"
+                                      className="h-full bg-[#a63a2a] rounded-full transition-all duration-300"
                                       style={{ width: `${Math.min(100, (comp.favor / 120) * 100)}%` }}
                                     />
                                   </div>
-                                  <span className="text-xs text-zinc-400 tabular-nums">{comp.favor}/120</span>
+                                  <span className="text-xs text-[#574d3f] tabular-nums">{comp.favor}/120</span>
                                 </div>
                               </div>
                             </div>
@@ -5741,7 +6071,7 @@ export default function App() {
                               <div className="grid grid-cols-2 gap-2">
                                 <button
                                   onClick={() => chatWithCompanion(comp.id)}
-                                  className="h-9 px-3 rounded-xl border border-white/[0.08] hover:border-purple-400/40 text-zinc-200 text-[13px] cursor-pointer whitespace-nowrap"
+                                  className="h-9 px-3 rounded-xl border border-[#cfc0a7] hover:border-[#a63a2a]/45 text-[#26211b] text-[13px] cursor-pointer whitespace-nowrap"
                                 >
                                   论道
                                 </button>
@@ -5749,8 +6079,8 @@ export default function App() {
                                   onClick={() => toggleCompanion(comp.id)}
                                   className={`h-9 px-3 rounded-xl border text-[13px] cursor-pointer whitespace-nowrap ${
                                     isAccompanying
-                                      ? 'border-amber-400/50 text-amber-200 bg-amber-500/10'
-                                      : 'border-white/[0.08] hover:border-amber-400/40 text-zinc-200'
+                                      ? 'border-amber-400/50 text-[#6e4f19] bg-[#8f6b2e]/10'
+                                      : 'border-[#cfc0a7] hover:border-amber-400/40 text-[#26211b]'
                                   }`}
                                 >
                                   {isAccompanying ? '辞别' : '随行'}
@@ -5765,7 +6095,7 @@ export default function App() {
                                       <button
                                         key={item.id}
                                         onClick={() => giftToCompanion(comp.id, item.id)}
-                                        className="px-2 py-1 border border-white/[0.07] hover:border-[#a88aff]/60 rounded-lg text-[11px] text-zinc-300 cursor-pointer whitespace-nowrap"
+                                        className="px-2 py-1 border border-[#d3c5ad] hover:border-[#a63a2a]/60 rounded-lg text-[11px] text-[#383128] cursor-pointer whitespace-nowrap"
                                         title={`赠送 ${d.name}`}
                                       >
                                         赠 {d.name.substring(0, 3)}({item.qty})
@@ -5782,27 +6112,27 @@ export default function App() {
                   ) : (
                     <div className="space-y-3 lg:space-y-4">
                       {/* Active Pet Summary */}
-                      <div className="p-3 lg:p-5 border border-white/[0.07] bg-[#0a0a14] rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 lg:gap-3">
+                      <div className="p-3 lg:p-5 border border-[#d3c5ad] bg-[#fbf8f1] rounded-2xl flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 lg:gap-3">
                         <div className="flex items-center gap-3 lg:gap-3.5">
                           <div className={`w-10 h-10 lg:w-12 lg:h-12 rounded-full flex items-center justify-center text-xl lg:text-2xl border shrink-0 ${
-                            activePetType ? 'bg-purple-500/15 border-purple-400/60' : 'bg-white/[0.03] border-white/[0.08] text-zinc-500'
+                            activePetType ? 'bg-[#4a3560]/12 border-purple-400/60' : 'bg-[#efe7d8] border-[#cfc0a7] text-[#6b5f4f]'
                           }`}>
                             {activePetType ? activePetType.icon : '☁️'}
                           </div>
                           <div>
-                            <div className="text-[13px] lg:text-sm font-bold text-purple-200">
+                            <div className="text-[13px] lg:text-sm font-bold text-[#4a3261]">
                               {activePetType
                                 ? tr(lang, `出战灵宠 · ${activePetType.name}`, `Active Pet · ${PET_EN[activePetType.id]?.name || activePetType.name}`)
                                 : tr(lang, '未派遣出战灵宠', 'No active spirit pet')}
                             </div>
-                            <div className="text-[11px] lg:text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 truncate">
+                            <div className="text-[11px] lg:text-xs text-[#574d3f] font-sans mt-0.5 lg:mt-1 truncate">
                               {activePetType
                                 ? (lang === 'en' ? (PET_EN[activePetType.id]?.desc || activePetType.desc) : activePetType.desc)
                                 : tr(lang, '契约并出战灵宠后可获得属性增益', 'Summon and deploy a spirit pet for passive bonuses.')}
                             </div>
                           </div>
                         </div>
-                        <div className="text-[11px] lg:text-xs text-zinc-400 font-sans tabular-nums shrink-0">
+                        <div className="text-[11px] lg:text-xs text-[#574d3f] font-sans tabular-nums shrink-0">
                           {tr(lang, `灵兽丹 ×${countItem('pet_food')} · 天灵丹 ×${countItem('pet_food_adv')} · 神兽仙粮 ×${countItem('pet_food_myth')}`, `Beast ×${countItem('pet_food')} · Sky ×${countItem('pet_food_adv')} · Myth ×${countItem('pet_food_myth')}`)}
                         </div>
                       </div>
@@ -5823,10 +6153,10 @@ export default function App() {
                               onClick={() => { playSound('click', isMuted); setPetMobileIdx(idx); }}
                               className={`h-9 px-2 rounded-xl border text-xs font-medium truncate cursor-pointer flex items-center justify-center gap-1 ${
                                 selected
-                                  ? 'border-purple-400/60 bg-purple-500/15 text-purple-100'
+                                  ? 'border-purple-400/60 bg-[#4a3560]/12 text-[#3e2954]'
                                   : isActive
-                                    ? 'border-amber-400/40 bg-amber-500/[0.05] text-amber-200'
-                                    : 'border-white/[0.07] bg-white/[0.02] text-zinc-400'
+                                    ? 'border-amber-400/40 bg-[#8f6b2e]/[0.07] text-[#6e4f19]'
+                                    : 'border-[#d3c5ad] bg-[#f3ece0]/75 text-[#574d3f]'
                               }`}
                             >
                               <span>{displayMeta.icon}</span>
@@ -5872,44 +6202,44 @@ export default function App() {
                               key={pt.id}
                               className={`${visibleOnMobile ? 'flex' : 'hidden lg:flex'} p-4 lg:p-5 border rounded-2xl flex-col justify-between gap-3 lg:gap-3.5 ${
                                 isActive
-                                  ? 'border-purple-400/50 bg-purple-500/[0.05]'
+                                  ? 'border-[#a63a2a]/55 bg-purple-500/[0.05]'
                                   : ownedEvo
                                     ? 'border-amber-400/35 bg-amber-500/[0.03]'
-                                    : 'border-white/[0.07] bg-[#0a0a14]'
+                                    : 'border-[#d3c5ad] bg-[#fbf8f1]'
                               }`}
                             >
                               <div className="flex items-center gap-3.5">
                                 <div className={`w-12 h-12 rounded-full flex items-center justify-center text-2xl border shrink-0 ${
-                                  isActive ? 'bg-purple-500/15 border-purple-400' : owned ? 'bg-white/[0.03] border-white/15' : 'bg-white/[0.02] border-white/[0.05] opacity-45 grayscale'
+                                  isActive ? 'bg-[#4a3560]/12 border-purple-400' : owned ? 'bg-[#efe7d8] border-white/15' : 'bg-[#f3ece0]/75 border-[#ded3bf] opacity-45 grayscale'
                                 }`}>
                                   {displayMeta.icon}
                                 </div>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-sm font-bold text-zinc-100">
+                                    <span className="text-sm font-bold text-[#1f1c17]">
                                       {lang === 'en' ? (PET_EN[displayId]?.name || displayMeta.name) : displayMeta.name}
                                     </span>
                                     {ownedEvo && (
-                                      <span className="text-[10px] text-amber-300 font-sans">
+                                      <span className="text-[10px] text-[#7f5b1d] font-sans">
                                         {tr(lang, '✦ 进阶', '✦ Evolved')}
                                       </span>
                                     )}
-                                    {owned && <span className="text-xs text-zinc-400 font-sans tabular-nums">Lv.{owned.lv}</span>}
-                                    {isActive && <span className="text-[11px] text-purple-300 font-sans">· {tr(lang, '出战中', 'Active')}</span>}
+                                    {owned && <span className="text-xs text-[#574d3f] font-sans tabular-nums">Lv.{owned.lv}</span>}
+                                    {isActive && <span className="text-[11px] text-[#583b73] font-sans">· {tr(lang, '出战中', 'Active')}</span>}
                                   </div>
-                                  <p className="text-xs text-zinc-400 font-sans mt-1 truncate">{bonusText}</p>
+                                  <p className="text-xs text-[#574d3f] font-sans mt-1 truncate">{bonusText}</p>
                                 </div>
                               </div>
 
                               {owned && (
                                 <div className="space-y-1.5 font-sans">
-                                  <div className="flex justify-between text-[11px] text-zinc-500 tabular-nums">
+                                  <div className="flex justify-between text-[11px] text-[#6b5f4f] tabular-nums">
                                     <span>{tr(lang, `修灵 ${owned.exp}/${maxExp}`, `EXP ${owned.exp}/${maxExp}`)}</span>
                                     <span>{tr(lang, `羁绊 ${owned.affinity || 10}`, `Bond ${owned.affinity || 10}`)}</span>
                                   </div>
-                                  <div className="h-2 bg-white/[0.05] rounded-full overflow-hidden">
+                                  <div className="h-2 bg-[#e7dece] rounded-full overflow-hidden">
                                     <div
-                                      className="h-full bg-[#a88aff] rounded-full transition-all duration-300"
+                                      className="h-full bg-[#a63a2a] rounded-full transition-all duration-300"
                                       style={{ width: `${Math.min(100, (owned.exp / maxExp) * 100)}%` }}
                                     />
                                   </div>
@@ -5924,8 +6254,8 @@ export default function App() {
                                       disabled={!hasFood}
                                       className={`h-9 px-3.5 rounded-xl border text-[13px] flex-1 cursor-pointer whitespace-nowrap ${
                                         hasFood
-                                          ? 'border-purple-400/30 text-[#d6c8ff] hover:bg-purple-500/10'
-                                          : 'border-white/[0.05] text-zinc-600 cursor-not-allowed'
+                                          ? 'border-[#8f6b2e]/40 text-[#7d281c] hover:bg-[#4a3560]/10'
+                                          : 'border-[#ded3bf] text-[#7d705e] cursor-not-allowed'
                                       }`}
                                     >
                                       {tr(lang, `喂丹 (${totalPetFood})`, `Feed (${totalPetFood})`)}
@@ -5934,8 +6264,8 @@ export default function App() {
                                       onClick={() => setCompanionActive(displayId)}
                                       className={`h-9 px-4 rounded-xl border text-[13px] cursor-pointer whitespace-nowrap ${
                                         isActive
-                                          ? 'border-rose-400/40 text-rose-300 bg-rose-500/10'
-                                          : 'border-[#a88aff]/40 text-zinc-100 hover:bg-[#a88aff]/15'
+                                          ? 'border-rose-400/40 text-[#942f21] bg-[#a63a2a]/10'
+                                          : 'border-[#a63a2a]/40 text-[#1f1c17] hover:bg-[#a63a2a]/12'
                                       }`}
                                     >
                                       {isActive ? tr(lang, '召回', 'Recall') : tr(lang, '出战', 'Deploy')}
@@ -5947,8 +6277,8 @@ export default function App() {
                                         disabled={!canEvolve}
                                         className={`h-8 w-full px-3 rounded-xl border text-xs cursor-pointer transition-colors tabular-nums ${
                                           canEvolve
-                                            ? 'border-amber-400/55 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                                            : 'border-white/[0.06] text-zinc-500 cursor-not-allowed'
+                                            ? 'border-amber-400/55 bg-[#8f6b2e]/14 text-[#6e4f19] hover:bg-amber-500/25'
+                                            : 'border-[#d8ccb7] text-[#6b5f4f] cursor-not-allowed'
                                         }`}
                                       >
                                         {tr(
@@ -5962,7 +6292,7 @@ export default function App() {
                                 ) : (
                                   <button
                                     onClick={() => buyPetCompanion(pt)}
-                                    className="h-9 px-4 rounded-xl border border-amber-400/35 bg-amber-500/10 hover:bg-amber-500/20 text-amber-200 text-[13px] w-full cursor-pointer whitespace-nowrap tabular-nums"
+                                    className="h-9 px-4 rounded-xl border border-amber-400/35 bg-[#8f6b2e]/10 hover:bg-[#8f6b2e]/16 text-[#6e4f19] text-[13px] w-full cursor-pointer whitespace-nowrap tabular-nums"
                                   >
                                     {tr(lang, `契约召唤 · ${pt.price} 灵石`, `Summon · ${pt.price} Stones`)}
                                   </button>
@@ -5972,6 +6302,13 @@ export default function App() {
                           );
                         })}
                       </div>
+                      <PetExpeditionPanel
+                        lang={lang}
+                        state={S}
+                        nowMs={nowMs}
+                        onStartExpedition={handleStartExpedition}
+                        onClaimExpedition={handleClaimExpedition}
+                      />
                     </div>
                   )}
                 </div>
@@ -5983,21 +6320,21 @@ export default function App() {
         {/* MOBILE TREASURE SCREEN (百宝) */}
         <section className={`${
           mobilePane === 'treasure' ? 'flex lg:hidden' : 'hidden'
-        } flex-1 flex-col min-h-0 p-4 justify-between gap-3.5 bg-[#05050a] overflow-hidden`}>
+        } flex-1 flex-col min-h-0 p-4 justify-between gap-3.5 bg-[#f4efe4] overflow-hidden`}>
           <div className="space-y-3.5">
             {/* Compact Resource Strip */}
-            <div className="p-3.5 rounded-2xl border border-white/[0.07] bg-[#0a0a14] grid grid-cols-3 gap-2 text-center font-sans">
+            <div className="p-3.5 rounded-2xl border border-[#d3c5ad] bg-[#fbf8f1] grid grid-cols-3 gap-2 text-center font-sans">
               <div>
-                <div className="text-[11px] text-zinc-500">{tr(lang, '灵石储备', 'Stones')}</div>
-                <div className="text-sm font-bold text-amber-300 tabular-nums mt-0.5">{S.stones}</div>
+                <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '灵石储备', 'Stones')}</div>
+                <div className="text-sm font-bold text-[#7f5b1d] tabular-nums mt-0.5">{S.stones}</div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">{tr(lang, '百草灵株', 'Herbs')}</div>
-                <div className="text-sm font-bold text-emerald-300 tabular-nums mt-0.5">{countItem('herb')}</div>
+                <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '百草灵株', 'Herbs')}</div>
+                <div className="text-sm font-bold text-[#24614f] tabular-nums mt-0.5">{countItem('herb')}</div>
               </div>
               <div>
-                <div className="text-[11px] text-zinc-500">{tr(lang, '乾坤收纳', 'Items')}</div>
-                <div className="text-sm font-bold text-indigo-300 tabular-nums mt-0.5">{totalInvQty}</div>
+                <div className="text-[11px] text-[#6b5f4f]">{tr(lang, '乾坤收纳', 'Items')}</div>
+                <div className="text-sm font-bold text-[#3e4873] tabular-nums mt-0.5">{totalInvQty}</div>
               </div>
             </div>
 
@@ -6006,30 +6343,30 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => { playSound('click', isMuted); setActiveModal('inventory'); }}
-                className="p-4 min-h-[110px] rounded-2xl border border-indigo-400/30 bg-indigo-500/[0.06] active:scale-[0.98] text-left flex flex-col justify-between cursor-pointer transition-transform"
+                className="p-4 min-h-[110px] rounded-2xl border border-indigo-400/30 bg-[#3f4668]/[0.08] active:scale-[0.98] text-left flex flex-col justify-between cursor-pointer transition-transform"
               >
                 <div className="flex items-center justify-between">
-                  <ShoppingBag size={20} className="text-indigo-300" />
-                  <span className="text-xs font-sans text-indigo-200/80 tabular-nums">{totalInvQty}</span>
+                  <ShoppingBag size={20} className="text-[#3e4873]" />
+                  <span className="text-xs font-sans text-[#343b5e]/80 tabular-nums">{totalInvQty}</span>
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-indigo-100">{tr(lang, '乾坤袋', 'Inventory')}</div>
-                  <div className="text-[11px] text-zinc-400 font-sans mt-0.5">{tr(lang, '丹药装备 · 秘籍灵材', 'Pills · Gear · Materials')}</div>
+                  <div className="text-sm font-bold text-[#2a304d]">{tr(lang, '乾坤袋', 'Inventory')}</div>
+                  <div className="text-[11px] text-[#574d3f] font-sans mt-0.5">{tr(lang, '丹药装备 · 秘籍灵材', 'Pills · Gear · Materials')}</div>
                 </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => { playSound('click', isMuted); setActiveModal('shop'); }}
-                className="p-4 min-h-[110px] rounded-2xl border border-amber-400/30 bg-amber-500/[0.06] active:scale-[0.98] text-left flex flex-col justify-between cursor-pointer transition-transform"
+                className="p-4 min-h-[110px] rounded-2xl border border-amber-400/30 bg-[#8f6b2e]/[0.08] active:scale-[0.98] text-left flex flex-col justify-between cursor-pointer transition-transform"
               >
                 <div className="flex items-center justify-between">
                   <span className="text-lg">🏮</span>
-                  <span className="text-xs font-sans text-amber-300 tabular-nums">{S.stones}</span>
+                  <span className="text-xs font-sans text-[#7f5b1d] tabular-nums">{S.stones}</span>
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-amber-100">{tr(lang, '万宝坊市', 'Market')}</div>
-                  <div className="text-[11px] text-zinc-400 font-sans mt-0.5">{tr(lang, '珍宝奇药 · 神兵图纸', 'Elixirs · Blueprints')}</div>
+                  <div className="text-sm font-bold text-[#5e4315]">{tr(lang, '万宝坊市', 'Market')}</div>
+                  <div className="text-[11px] text-[#574d3f] font-sans mt-0.5">{tr(lang, '珍宝奇药 · 神兵图纸', 'Elixirs · Blueprints')}</div>
                 </div>
               </button>
 
@@ -6038,17 +6375,17 @@ export default function App() {
                 onClick={() => { playSound('click', isMuted); setActiveModal('formations'); }}
                 className={`p-4 min-h-[110px] rounded-2xl border active:scale-[0.98] text-left flex flex-col justify-between cursor-pointer transition-transform ${
                   activeSynergies.length > 0
-                    ? 'border-amber-400/50 bg-amber-500/10'
-                    : 'border-purple-400/30 bg-purple-500/[0.06]'
+                    ? 'border-amber-400/50 bg-[#8f6b2e]/10'
+                    : 'border-[#8f6b2e]/40 bg-[#4a3560]/[0.07]'
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <span className="text-lg">☯</span>
-                  <span className="text-xs font-sans text-purple-200 tabular-nums">{S.activeFormations.length}/{FORMATIONS.length}</span>
+                  <span className="text-xs font-sans text-[#4a3261] tabular-nums">{S.activeFormations.length}/{FORMATIONS.length}</span>
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-purple-100">{tr(lang, '守护阵盘', 'Arrays')}</div>
-                  <div className="text-[11px] text-zinc-400 font-sans mt-0.5">
+                  <div className="text-sm font-bold text-[#3e2954]">{tr(lang, '守护阵盘', 'Arrays')}</div>
+                  <div className="text-[11px] text-[#574d3f] font-sans mt-0.5">
                     {activeSynergies.length > 0
                       ? tr(lang, `已激活 ${activeSynergies.length} 组连携`, `${activeSynergies.length} Synergy active`)
                       : tr(lang, '布阵护道 · 激活连携', 'Activate array synergies')}
@@ -6061,8 +6398,8 @@ export default function App() {
                 onClick={() => { playSound('click', isMuted); setActiveModal('cave'); }}
                 className={`p-4 min-h-[110px] rounded-2xl border active:scale-[0.98] text-left flex flex-col justify-between cursor-pointer transition-transform ${
                   gardenReady
-                    ? 'border-emerald-400/50 bg-emerald-500/10'
-                    : 'border-teal-400/30 bg-teal-500/[0.06]'
+                    ? 'border-emerald-400/50 bg-[#2e6f5e]/10'
+                    : 'border-teal-400/30 bg-[#2e6f5e]/[0.08]'
                 }`}
               >
                 <div className="flex items-center justify-between">
@@ -6071,12 +6408,12 @@ export default function App() {
                     {gardenReady && (
                       <span className="w-2 h-2 rounded-full bg-emerald-400" title={tr(lang, '药园可收获', 'Herb Garden Ready')} />
                     )}
-                    <span className="text-xs font-sans text-teal-300 tabular-nums">+{((caveCurrent.cultBonus) * 100).toFixed(0)}%</span>
+                    <span className="text-xs font-sans text-[#246153] tabular-nums">+{((caveCurrent.cultBonus) * 100).toFixed(0)}%</span>
                   </div>
                 </div>
                 <div>
-                  <div className="text-sm font-bold text-teal-100">{tr(lang, '洞府仙居', 'Cave Dwelling')}</div>
-                  <div className="text-xs text-zinc-300 font-sans mt-0.5 truncate">
+                  <div className="text-sm font-bold text-[#1c4a40]">{tr(lang, '洞府仙居', 'Cave Dwelling')}</div>
+                  <div className="text-xs text-[#383128] font-sans mt-0.5 truncate">
                     {gardenReady
                       ? tr(lang, '灵草已成熟，点击收获', 'Herbs ready to harvest')
                       : lang === 'en' ? (CAVE_EN[S.caveLv] || caveCurrent.name) : caveCurrent.name}
@@ -6087,16 +6424,16 @@ export default function App() {
           </div>
 
           {/* Bottom Summary Card */}
-          <div className="p-3.5 rounded-2xl border border-white/[0.07] bg-[#0a0a14] font-sans space-y-1.5">
+          <div className="p-3.5 rounded-2xl border border-[#d3c5ad] bg-[#fbf8f1] font-sans space-y-1.5">
             <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-400">{tr(lang, '阵法连携', 'Array Synergy')}</span>
-              <span className="text-amber-300 font-medium truncate max-w-[65%]">
+              <span className="text-[#574d3f]">{tr(lang, '阵法连携', 'Array Synergy')}</span>
+              <span className="text-[#7f5b1d] font-medium truncate max-w-[65%]">
                 {activeSynergyNames.length > 0 ? activeSynergyNames.join(' · ') : tr(lang, '尚未激活连携', 'None active')}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-zinc-400">{tr(lang, '闭关状态', 'Seclusion')}</span>
-              <span className={S.seclusion?.active ? 'text-purple-300 font-medium' : 'text-zinc-400'}>
+              <span className="text-[#574d3f]">{tr(lang, '闭关状态', 'Seclusion')}</span>
+              <span className={S.seclusion?.active ? 'text-[#583b73] font-medium' : 'text-[#574d3f]'}>
                 {S.seclusion?.active ? tr(lang, '闭关潜修中', 'In Seclusion') : tr(lang, '当前空闲', 'Idle')}
               </span>
             </div>
@@ -6106,21 +6443,21 @@ export default function App() {
         {/* RIGHT COLUMN: CLEAN CHRONICLE LOG */}
         <aside className={`${
           mobilePane === 'log' ? 'flex flex-1 min-h-0' : 'hidden'
-        } lg:flex lg:flex-none w-full lg:w-[340px] xl:w-[370px] shrink-0 lg:border-l border-white/[0.06] bg-[#080811]/70 flex-col min-h-0`}>
-          <div className="px-4 py-3 border-b border-white/[0.06] space-y-2.5 shrink-0">
+        } lg:flex lg:flex-none w-full lg:w-[340px] xl:w-[370px] shrink-0 lg:border-l border-[#d8ccb7] bg-[#efe7d8]/70 flex-col min-h-0`}>
+          <div className="px-4 py-3 border-b border-[#d8ccb7] space-y-2.5 shrink-0">
             <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold text-zinc-200 tracking-wider flex items-center gap-2">
-                <Scroll size={15} className="text-[#a88aff]" />
+              <span className="text-sm font-semibold text-[#26211b] tracking-wider flex items-center gap-2">
+                <Scroll size={15} className="text-[#a63a2a]" />
                 <span>{tr(lang, '仙灵秘录', 'Chronicle Log')}</span>
               </span>
               <button
                 onClick={() => setLogs(logs.slice(-2))}
-                className="text-xs text-zinc-400 hover:text-zinc-100 font-sans cursor-pointer px-2 py-1 rounded hover:bg-white/[0.05] transition-colors"
+                className="text-xs text-[#574d3f] hover:text-[#1f1c17] font-sans cursor-pointer px-2 py-1 rounded hover:bg-[#e7dece] transition-colors"
               >
                 {tr(lang, '精简', 'Clear')}
               </button>
             </div>
-            <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06] font-sans">
+            <div className="grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-[#efe7d8] border border-[#d8ccb7] font-sans">
               {([
                 { key: 'all', label: tr(lang, '全部', 'All') },
                 { key: 'combat', label: tr(lang, '战斗', 'Combat') },
@@ -6133,8 +6470,8 @@ export default function App() {
                   onClick={() => setLogFilter(f.key)}
                   className={`h-7 rounded-md text-xs transition-colors cursor-pointer whitespace-nowrap ${
                     logFilter === f.key
-                      ? 'bg-white/10 text-zinc-100 font-medium'
-                      : 'text-zinc-400 hover:text-zinc-200'
+                      ? 'bg-[#dfd3be] text-[#1f1c17] font-medium'
+                      : 'text-[#574d3f] hover:text-[#26211b]'
                   }`}
                 >
                   {f.label}
@@ -6152,25 +6489,25 @@ export default function App() {
               });
               if (filteredLogs.length === 0) {
                 return (
-                  <p className="text-xs text-zinc-400 text-center py-8">
+                  <p className="text-xs text-[#574d3f] text-center py-8">
                     {tr(lang, '暂无此类记录', 'No entries in this category')}
                   </p>
                 );
               }
               return filteredLogs.map(log => {
-                let textCol = 'text-zinc-300';
-                if (log.type === 'title') textCol = 'text-[#d6c8ff] font-semibold border-b border-white/[0.06] pb-1.5';
-                else if (log.type === 'system') textCol = 'text-zinc-400';
-                else if (log.type === 'success') textCol = 'text-emerald-400';
-                else if (log.type === 'danger') textCol = 'text-rose-400';
-                else if (log.type === 'gold') textCol = 'text-amber-300 font-medium';
-                else if (log.type === 'combat') textCol = 'text-orange-300';
-                else if (log.type === 'dao') textCol = 'text-purple-300 font-medium';
-                else if (log.type === 'info') textCol = 'text-sky-300';
+                let textCol = 'text-[#383128]';
+                if (log.type === 'title') textCol = 'text-[#7d281c] font-semibold border-b border-[#d8ccb7] pb-1.5';
+                else if (log.type === 'system') textCol = 'text-[#574d3f]';
+                else if (log.type === 'success') textCol = 'text-[#2e6f5e]';
+                else if (log.type === 'danger') textCol = 'text-[#a63a2a]';
+                else if (log.type === 'gold') textCol = 'text-[#7f5b1d] font-medium';
+                else if (log.type === 'combat') textCol = 'text-[#87471c]';
+                else if (log.type === 'dao') textCol = 'text-[#583b73] font-medium';
+                else if (log.type === 'info') textCol = 'text-[#20596c]';
 
                 return (
                   <div key={log.id} className={`${textCol} flex items-start gap-1.5`}>
-                    {log.type !== 'title' && <span className="text-zinc-500 select-none">·</span>}
+                    {log.type !== 'title' && <span className="text-[#6b5f4f] select-none">·</span>}
                     <span className="break-words">{log.text}</span>
                   </div>
                 );
@@ -6182,7 +6519,7 @@ export default function App() {
       </div>
 
       {/* MOBILE PINNED BOTTOM NAVIGATION BAR (< lg) */}
-      <nav className="lg:hidden h-14 shrink-0 border-t border-white/[0.08] bg-[#080810]/95 backdrop-blur-md grid grid-cols-4 items-center px-2 font-sans">
+      <nav className="lg:hidden h-14 shrink-0 border-t border-[#cfc0a7] bg-[#efe7d8]/95 backdrop-blur-md grid grid-cols-4 items-center px-2 font-sans">
         {([
           { key: 'play', label: tr(lang, '修行', 'Play'), Icon: Flame, alert: canAttemptBreakthrough || claimableAchCount > 0 },
           { key: 'status', label: tr(lang, '道体', 'Stats'), Icon: User, alert: false },
@@ -6196,11 +6533,11 @@ export default function App() {
               type="button"
               onClick={() => { playSound('click', isMuted); setMobilePane(key); }}
               className={`relative min-h-[44px] flex flex-col items-center justify-center gap-0.5 rounded-xl transition-colors cursor-pointer ${
-                active ? 'text-[#c4b0ff]' : 'text-zinc-400 hover:text-zinc-200'
+                active ? 'text-[#a63a2a]' : 'text-[#574d3f] hover:text-[#26211b]'
               }`}
             >
               <span className="relative">
-                <Icon size={18} className={active ? 'text-[#a88aff]' : ''} />
+                <Icon size={18} className={active ? 'text-[#a63a2a]' : ''} />
                 {alert && (
                   <span className="absolute -top-0.5 -right-1 w-1.5 h-1.5 rounded-full bg-amber-400" />
                 )}
@@ -6217,40 +6554,41 @@ export default function App() {
       {activeModal === 'breakthrough' && (
         <div
           onClick={() => setActiveModal(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1c1812]/50 backdrop-blur-md"
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="max-w-sm w-full p-6 border border-purple-500/30 bg-[#0b0b14] rounded-2xl text-center space-y-5 shadow-2xl"
+            className="max-w-sm w-full p-6 border border-[#8f6b2e]/40 bg-[#f7f2e8] rounded-2xl text-center space-y-5 shadow-2xl"
           >
-            <h3 className="text-base font-bold tracking-widest text-[#d6c8ff]">
+            <h3 className="text-base font-bold tracking-widest text-[#7d281c]">
               {tr(lang, '渡劫破境', 'Breakthrough')}
             </h3>
             <div>
-              <p className="text-sm font-semibold text-zinc-200">
+              <p className="text-sm font-semibold text-[#26211b]">
                 {realmLabel(lang, S.realm, rCurrent.name)} → {rNext ? realmLabel(lang, S.realm + 1, rNext.name) : ''}
               </p>
-              <p className="text-sm text-emerald-400 font-sans font-bold mt-2.5 tabular-nums">
+              <p className="text-sm text-[#2e6f5e] font-sans font-bold mt-2.5 tabular-nums">
                 {tr(lang, `成功率：${btChancePct.toFixed(1)}%`, `Success Chance: ${btChancePct.toFixed(1)}%`)}
               </p>
-              <p className="text-xs text-zinc-400 font-sans mt-1.5 tabular-nums">
+              <p className="text-xs text-[#574d3f] font-sans mt-1.5 tabular-nums">
                 {tr(lang, '基础', 'Base')} {(rNext!.baseChance * 100).toFixed(0)}% + {tr(lang, '悟性', 'Wit')} {(S.wit * 1.2).toFixed(1)}%
                 {S.btBoost > 0 ? ` + ${tr(lang, '丹药', 'Pill')} ${Math.floor(S.btBoost * 100)}%` : ''}
                 {tribWeaponBonus.btBonus > 0 ? ` + ${tr(lang, '神兵', 'Relics')} ${Math.round(tribWeaponBonus.btBonus * 100)}%` : ''}
                 {karmaBonus.btBonus > 0 ? ` + ${tr(lang, '功德', 'Karma')} ${Math.round(karmaBonus.btBonus * 100)}%` : ''}
+                {rootMeta.btBonus > 0 ? ` + ${tr(lang, '灵根', 'Root')} ${Math.round(rootMeta.btBonus * 100)}%` : ''}
                 {S.season === 3 ? ` + ${tr(lang, '秋序', 'Autumn')} 3%` : ''}
               </p>
             </div>
             <div className="flex gap-2.5 font-sans">
               <button
                 onClick={confirmBreakthrough}
-                className="flex-1 h-10 border border-emerald-500/40 hover:bg-emerald-500/15 text-emerald-300 text-[13px] font-medium rounded-xl cursor-pointer whitespace-nowrap"
+                className="flex-1 h-10 border border-emerald-500/40 hover:bg-[#2e6f5e]/14 text-[#24614f] text-[13px] font-medium rounded-xl cursor-pointer whitespace-nowrap"
               >
                 {tr(lang, '立即突破', 'Break Through')}
               </button>
               <button
                 onClick={() => setActiveModal(null)}
-                className="flex-1 h-10 border border-white/10 text-zinc-400 hover:text-zinc-200 text-[13px] rounded-xl cursor-pointer whitespace-nowrap"
+                className="flex-1 h-10 border border-[#c7b79c] text-[#574d3f] hover:text-[#26211b] text-[13px] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 {tr(lang, '取消', 'Cancel')}
               </button>
@@ -6269,13 +6607,13 @@ export default function App() {
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/88 backdrop-blur-md">
             <div className={`max-w-md w-full p-6 border border-amber-400/50 bg-gradient-to-b from-indigo-950/50 to-[#0b0b14] rounded-2xl space-y-4 shadow-2xl ${tribShake ? 'anim-hit-shake anim-flash-gold' : ''}`}>
               <div className="text-center space-y-1">
-                <h3 className="text-base font-bold tracking-widest text-amber-300">
+                <h3 className="text-base font-bold tracking-widest text-[#7f5b1d]">
                   {tr(lang, '⚡ 天劫降临 · 渡劫破境', '⚡ Lightning Tribulation')}
                 </h3>
-                <p className="text-xs text-zinc-300 font-sans">
+                <p className="text-xs text-[#383128] font-sans">
                   {realmLabel(lang, S.realm, rCurrent.name)} → {targetRealmObj ? realmLabel(lang, tribState.targetRealm, targetRealmObj.name) : ''}
                 </p>
-                <p className="text-xs text-amber-200/90 font-sans tabular-nums">
+                <p className="text-xs text-[#6e4f19]/90 font-sans tabular-nums">
                   {tr(lang, `第 ${tribState.wave} / ${tribState.totalWaves} 道雷劫`, `Wave ${tribState.wave} / ${tribState.totalWaves}`)}
                   {tribState.mitigationTurns > 0 ? tr(lang, ' · 金钟减伤中', ' · Shielded') : ''}
                 </p>
@@ -6283,24 +6621,24 @@ export default function App() {
 
               <div className="space-y-2 font-sans">
                 <div className="flex justify-between text-xs tabular-nums">
-                  <span className="text-emerald-300">{tr(lang, '气血 HP', 'HP')}</span>
-                  <span className="text-zinc-200">{S.hp} / {maxHp}</span>
+                  <span className="text-[#24614f]">{tr(lang, '气血 HP', 'HP')}</span>
+                  <span className="text-[#26211b]">{S.hp} / {maxHp}</span>
                 </div>
-                <div className="h-2.5 rounded-full bg-white/[0.08] overflow-hidden">
+                <div className="h-2.5 rounded-full bg-[#ddd2be] overflow-hidden">
                   <div className="h-full bg-gradient-to-r from-emerald-500 to-teal-300 transition-all duration-200" style={{ width: `${Math.min(100, (S.hp / Math.max(1, maxHp)) * 100)}%` }} />
                 </div>
                 <div className="flex justify-between text-xs tabular-nums">
-                  <span className="text-cyan-300">{tr(lang, '灵力 SP', 'SP')}</span>
-                  <span className="text-zinc-200">{S.sp} / {maxSp}</span>
+                  <span className="text-[#1f5c6b]">{tr(lang, '灵力 SP', 'SP')}</span>
+                  <span className="text-[#26211b]">{S.sp} / {maxSp}</span>
                 </div>
-                <div className="h-1.5 rounded-full bg-white/[0.08] overflow-hidden">
+                <div className="h-1.5 rounded-full bg-[#ddd2be] overflow-hidden">
                   <div className="h-full bg-gradient-to-r from-sky-500 to-indigo-400 transition-all duration-200" style={{ width: `${Math.min(100, (S.sp / Math.max(1, maxSp)) * 100)}%` }} />
                 </div>
               </div>
 
-              <div className="p-3 rounded-xl bg-black/40 border border-white/[0.06] space-y-1 text-xs font-sans max-h-28 overflow-y-auto">
+              <div className="p-3 rounded-xl bg-[#efe7d8] border border-[#d8ccb7] space-y-1 text-xs font-sans max-h-28 overflow-y-auto">
                 {tribState.waveLog.map((line, i) => (
-                  <p key={i} className={i === tribState.waveLog.length - 1 ? 'text-amber-200' : 'text-zinc-400'}>
+                  <p key={i} className={i === tribState.waveLog.length - 1 ? 'text-[#6e4f19]' : 'text-[#574d3f]'}>
                     {line}
                   </p>
                 ))}
@@ -6310,7 +6648,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => resolveTribulationWave('endure')}
-                  className="h-10 px-2 rounded-xl border border-rose-400/45 bg-rose-500/12 hover:bg-rose-500/22 text-rose-200 text-xs font-medium cursor-pointer"
+                  className="h-10 px-2 rounded-xl border border-rose-400/45 bg-rose-500/12 hover:bg-rose-500/22 text-[#7d261a] text-xs font-medium cursor-pointer"
                 >
                   {tr(lang, '引雷硬抗', 'Endure')}
                 </button>
@@ -6320,8 +6658,8 @@ export default function App() {
                   onClick={() => resolveTribulationWave('shield')}
                   className={`h-10 px-2 rounded-xl border text-xs font-medium cursor-pointer ${
                     S.sp >= 20
-                      ? 'border-cyan-400/45 bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-200'
-                      : 'border-white/[0.06] text-zinc-600 cursor-not-allowed'
+                      ? 'border-cyan-400/45 bg-cyan-500/12 hover:bg-cyan-500/22 text-[#1c4f5c]'
+                      : 'border-[#d8ccb7] text-[#7d705e] cursor-not-allowed'
                   }`}
                 >
                   {tr(lang, '金钟(20SP)', 'Shield(20)')}
@@ -6332,8 +6670,8 @@ export default function App() {
                   onClick={() => resolveTribulationWave('pill')}
                   className={`h-10 px-2 rounded-xl border text-xs font-medium cursor-pointer tabular-nums ${
                     tribPillCount > 0
-                      ? 'border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200'
-                      : 'border-white/[0.06] text-zinc-600 cursor-not-allowed'
+                      ? 'border-amber-400/50 bg-[#8f6b2e]/14 hover:bg-amber-500/25 text-[#6e4f19]'
+                      : 'border-[#d8ccb7] text-[#7d705e] cursor-not-allowed'
                   }`}
                 >
                   {tr(lang, `渡劫丹(${tribPillCount})`, `Pill(${tribPillCount})`)}
@@ -6352,6 +6690,8 @@ export default function App() {
           filter={invFilter}
           onFilterChange={setInvFilter}
           onQuickEquip={handleQuickEquip}
+          onToggleAutoSell={handleToggleAutoSell}
+          onSellWeakGear={handleSellWeakGear}
           onUnequip={unequipItem}
           onUseItem={useInventoryItem}
           onSellItem={sellInventoryItem}
@@ -6365,8 +6705,11 @@ export default function App() {
           lang={lang}
           state={S}
           filter={shopFilter}
+          nowMs={nowMs}
           onFilterChange={setShopFilter}
           onBuy={buyMarketItem}
+          onBuyAuctionLot={handleBuyAuctionLot}
+          onRefreshAuction={handleRefreshAuction}
           onClose={() => setActiveModal(null)}
         />
       )}
@@ -6426,36 +6769,36 @@ export default function App() {
       {activeModal === 'formations' && (
         <div
           onClick={() => setActiveModal(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1c1812]/50 backdrop-blur-md"
         >
           <div
             onClick={e => e.stopPropagation()}
-            className="max-w-4xl w-full max-h-[86vh] border border-white/10 bg-[#0b0b14] rounded-2xl flex flex-col overflow-hidden shadow-2xl"
+            className="max-w-4xl w-full max-h-[86vh] border border-[#c7b79c] bg-[#f7f2e8] rounded-2xl flex flex-col overflow-hidden shadow-2xl"
           >
             {/* Modal Header */}
-            <div className="px-6 py-4 border-b border-white/[0.06] flex justify-between items-center shrink-0">
+            <div className="px-6 py-4 border-b border-[#d8ccb7] flex justify-between items-center shrink-0">
               <div className="flex items-center gap-3">
                 <motion.div
                   animate={{ rotate: 360 }}
                   transition={{ repeat: Infinity, duration: 20, ease: 'linear' }}
                   className={`w-7 h-7 rounded-full border border-dashed flex items-center justify-center text-sm select-none ${
                     activeSynergies.length > 0
-                      ? 'border-amber-300 bg-amber-500/20 text-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.45)]'
-                      : 'border-amber-400/60 bg-amber-500/10 text-amber-300 shadow-[0_0_10px_rgba(245,158,11,0.25)]'
+                      ? 'border-amber-300 bg-[#8f6b2e]/16 text-[#6e4f19] shadow-[0_0_14px_rgba(251,191,36,0.45)]'
+                      : 'border-amber-400/60 bg-[#8f6b2e]/10 text-[#7f5b1d] shadow-[0_0_10px_rgba(245,158,11,0.25)]'
                   }`}
                 >
                   ☯
                 </motion.div>
                 <div className="flex items-center gap-2.5">
-                  <h3 className="text-sm font-bold text-zinc-200 tracking-widest">{tr(lang, '守护阵盘', 'Guardian Arrays')}</h3>
-                  <span className="text-xs text-zinc-500 font-sans tabular-nums">
+                  <h3 className="text-sm font-bold text-[#26211b] tracking-widest">{tr(lang, '守护阵盘', 'Guardian Arrays')}</h3>
+                  <span className="text-xs text-[#6b5f4f] font-sans tabular-nums">
                     {tr(lang, `已布 ${S.activeFormations.length}/${FORMATIONS.length} · 连携 ${activeSynergies.length}/${FORMATION_SYNERGIES.length}`, `Active ${S.activeFormations.length}/${FORMATIONS.length} · Syn ${activeSynergies.length}/${FORMATION_SYNERGIES.length}`)}
                   </span>
                 </div>
               </div>
               <button
                 onClick={() => setActiveModal(null)}
-                className="text-zinc-400 hover:text-zinc-100 text-[13px] font-sans cursor-pointer whitespace-nowrap shrink-0"
+                className="text-[#574d3f] hover:text-[#1f1c17] text-[13px] font-sans cursor-pointer whitespace-nowrap shrink-0"
               >
                 {tr(lang, '关闭', 'Close')}
               </button>
@@ -6466,8 +6809,8 @@ export default function App() {
               <div
                 className={`p-5 rounded-2xl border relative overflow-hidden transition-all duration-300 ${
                   activeSynergies.length > 0
-                    ? 'bg-gradient-to-br from-amber-950/35 via-stone-900/80 to-purple-950/30 border-amber-400/50 shadow-[0_0_28px_rgba(251,191,36,0.18)]'
-                    : 'bg-gradient-to-r from-purple-950/30 via-stone-900/60 to-amber-950/30 border-purple-500/20'
+                    ? 'bg-gradient-to-br from-amber-950/35 via-[#efe7d8]/80 to-purple-950/30 border-amber-400/50 shadow-[0_0_28px_rgba(251,191,36,0.18)]'
+                    : 'bg-gradient-to-r from-[#4a3560]/10 via-[#efe7d8]/60 to-amber-950/30 border-purple-500/20'
                 }`}
               >
                 {activeSynergies.length > 0 && (
@@ -6486,8 +6829,8 @@ export default function App() {
                         transition={{ repeat: Infinity, duration: 24, ease: 'linear' }}
                         className={`w-12 h-12 rounded-full border border-dashed flex items-center justify-center text-xl select-none ${
                           activeSynergies.length > 0
-                            ? 'border-amber-300 bg-amber-500/20 shadow-[0_0_20px_rgba(251,191,36,0.4)]'
-                            : 'border-amber-400/60 bg-amber-500/10 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
+                            ? 'border-amber-300 bg-[#8f6b2e]/16 shadow-[0_0_20px_rgba(251,191,36,0.4)]'
+                            : 'border-amber-400/60 bg-[#8f6b2e]/10 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
                         }`}
                       >
                         ☸️
@@ -6501,18 +6844,18 @@ export default function App() {
                     </div>
                     <div>
                       <div className="flex flex-wrap items-center gap-2.5">
-                        <h4 className="text-sm font-bold text-amber-300 font-serif tracking-wider">
+                        <h4 className="text-sm font-bold text-[#7f5b1d] font-serif tracking-wider">
                           {tr(lang, '守护阵盘周天中枢', 'Array Core & Synergy Hub')}
                         </h4>
-                        <span className="text-xs text-zinc-400 font-sans tabular-nums">
-                          {tr(lang, '运转阵法', 'Active')}: <span className="text-emerald-400 font-bold">{S.activeFormations.length}</span> / {FORMATIONS.length}
+                        <span className="text-xs text-[#574d3f] font-sans tabular-nums">
+                          {tr(lang, '运转阵法', 'Active')}: <span className="text-[#2e6f5e] font-bold">{S.activeFormations.length}</span> / {FORMATIONS.length}
                         </span>
-                        <span className="text-zinc-600">·</span>
-                        <span className="text-xs text-zinc-400 font-sans tabular-nums">
-                          {tr(lang, '阵法连携', 'Synergies')}: <span className={activeSynergies.length > 0 ? 'text-amber-300 font-bold' : 'text-zinc-400 font-medium'}>{activeSynergies.length}</span> / {FORMATION_SYNERGIES.length}
+                        <span className="text-[#7d705e]">·</span>
+                        <span className="text-xs text-[#574d3f] font-sans tabular-nums">
+                          {tr(lang, '阵法连携', 'Synergies')}: <span className={activeSynergies.length > 0 ? 'text-[#7f5b1d] font-bold' : 'text-[#574d3f] font-medium'}>{activeSynergies.length}</span> / {FORMATION_SYNERGIES.length}
                         </span>
                       </div>
-                      <p className="text-xs text-zinc-400 mt-1 leading-relaxed font-sans">
+                      <p className="text-xs text-[#574d3f] mt-1 leading-relaxed font-sans">
                         {activeSynergies.length > 0
                           ? tr(lang, '✦ 金辉共鸣已成！连携大阵正协同周天法则运转，联动属性已实时灌注本命修为与攻防面板。', '✦ Synergy resonance active! Linked arrays are boosting your stats and cultivation live.')
                           : S.activeFormations.length > 0
@@ -6524,17 +6867,17 @@ export default function App() {
                 </div>
 
                 {/* Hub Synergy Status & Full Recipe Progress Strip */}
-                <div className="mt-4 pt-3.5 border-t border-white/[0.06] relative z-10">
+                <div className="mt-4 pt-3.5 border-t border-[#d8ccb7] relative z-10">
                   <div className="flex items-center justify-between mb-2.5">
-                    <span className="text-xs font-bold text-amber-200 tracking-wider font-serif flex items-center gap-2">
+                    <span className="text-xs font-bold text-[#6e4f19] tracking-wider font-serif flex items-center gap-2">
                       <span>{tr(lang, '✦ 阵法连携联动谱', '✦ Synergy Pairs')}</span>
                       {activeSynergies.length > 0 && (
-                        <span className="text-[10px] font-sans font-semibold text-amber-300 bg-amber-400/15 border border-amber-400/40 px-2 py-0.5 rounded shadow-[0_0_10px_rgba(251,191,36,0.25)]">
+                        <span className="text-[10px] font-sans font-semibold text-[#7f5b1d] bg-amber-400/15 border border-amber-400/40 px-2 py-0.5 rounded shadow-[0_0_10px_rgba(251,191,36,0.25)]">
                           {tr(lang, '联动加成生效中', 'Active')}
                         </span>
                       )}
                     </span>
-                    <span className="text-xs text-zinc-400 font-sans tabular-nums">
+                    <span className="text-xs text-[#574d3f] font-sans tabular-nums">
                       {tr(lang, `已共鸣 ${activeSynergies.length}/${FORMATION_SYNERGIES.length} 组`, `${activeSynergies.length}/${FORMATION_SYNERGIES.length} active`)}
                     </span>
                   </div>
@@ -6555,10 +6898,10 @@ export default function App() {
                           key={syn.id}
                           className={`relative rounded-xl p-3 border transition-all duration-200 overflow-hidden ${
                             isSynergyActive
-                              ? 'border-amber-400/75 bg-gradient-to-br from-amber-500/15 via-stone-950/90 to-amber-900/20 shadow-[0_0_18px_rgba(251,191,36,0.24)]'
+                              ? 'border-amber-400/75 bg-gradient-to-br from-amber-500/15 via-[#f3ece0]/90 to-amber-900/20 shadow-[0_0_18px_rgba(251,191,36,0.24)]'
                               : matchedCount === 1
-                                ? 'border-amber-500/25 bg-stone-950/60'
-                                : 'border-white/[0.06] bg-stone-950/40 opacity-85'
+                                ? 'border-amber-500/25 bg-[#f0e8da]/60'
+                                : 'border-[#d8ccb7] bg-[#f0e8da]/40 opacity-85'
                           }`}
                         >
                           {isSynergyActive && (
@@ -6574,17 +6917,17 @@ export default function App() {
                               <span className={`text-sm shrink-0 ${isSynergyActive ? 'drop-shadow-[0_0_6px_rgba(251,191,36,0.8)]' : 'opacity-70'}`}>
                                 {syn.icon}
                               </span>
-                              <span className={`text-xs font-bold font-serif truncate ${isSynergyActive ? 'text-amber-200' : 'text-zinc-300'}`}>
+                              <span className={`text-xs font-bold font-serif truncate ${isSynergyActive ? 'text-[#6e4f19]' : 'text-[#383128]'}`}>
                                 {lang === 'en' && synEn ? synEn.name : syn.name}
                               </span>
                             </div>
                             <span
                               className={`text-[11px] font-sans font-bold tabular-nums shrink-0 ${
                                 isSynergyActive
-                                  ? 'text-amber-300 drop-shadow-[0_0_6px_rgba(251,191,36,0.6)]'
+                                  ? 'text-[#7f5b1d] drop-shadow-[0_0_6px_rgba(251,191,36,0.6)]'
                                   : matchedCount === 1
-                                    ? 'text-amber-400/80'
-                                    : 'text-zinc-500'
+                                    ? 'text-[#8f6b2e]/80'
+                                    : 'text-[#6b5f4f]'
                               }`}
                             >
                               {isSynergyActive ? tr(lang, '✦ 已连携 2/2', '✦ Active 2/2') : `${matchedCount}/2`}
@@ -6594,15 +6937,15 @@ export default function App() {
                           <div className="mt-1.5 flex items-center gap-1.5 text-[11px] font-sans relative z-10 flex-wrap">
                             {reqNames.map((req, idx) => (
                               <React.Fragment key={req.id}>
-                                <span className={req.owned ? 'text-amber-300 font-medium' : 'text-zinc-500'}>
+                                <span className={req.owned ? 'text-[#7f5b1d] font-medium' : 'text-[#6b5f4f]'}>
                                   {req.owned ? '✓' : '○'} {req.name}
                                 </span>
-                                {idx === 0 && <span className="text-zinc-600">+</span>}
+                                {idx === 0 && <span className="text-[#7d705e]">+</span>}
                               </React.Fragment>
                             ))}
                           </div>
 
-                          <div className={`mt-1 text-[11px] font-sans relative z-10 flex items-center gap-1.5 flex-wrap ${isSynergyActive ? 'text-amber-100 font-medium' : 'text-zinc-400'}`}>
+                          <div className={`mt-1 text-[11px] font-sans relative z-10 flex items-center gap-1.5 flex-wrap ${isSynergyActive ? 'text-[#5e4315] font-medium' : 'text-[#574d3f]'}`}>
                             <span>{syn.bonusLabels.join(' · ')}</span>
                           </div>
                         </div>
@@ -6637,10 +6980,10 @@ export default function App() {
                       key={form.id}
                       className={`relative p-3.5 rounded-2xl flex flex-col justify-between transition-all duration-300 overflow-hidden ${
                         hasSynergy
-                          ? 'border border-amber-400/80 ring-1 ring-amber-400/35 bg-gradient-to-br from-amber-950/35 via-stone-950 to-stone-900/95 shadow-[0_0_28px_rgba(251,191,36,0.30)]'
+                          ? 'border border-amber-400/80 ring-1 ring-amber-400/35 bg-gradient-to-br from-amber-950/35 via-[#f3ece0] to-[#efe7d8]/95 shadow-[0_0_28px_rgba(251,191,36,0.30)]'
                           : active
-                            ? `border ${meta.borderColor} bg-gradient-to-br from-stone-900/90 via-stone-950 to-stone-900/90 shadow-[0_0_20px_${meta.glowColor}]`
-                            : 'border border-stone-800/80 bg-stone-900/30 hover:border-stone-700/80'
+                            ? `border ${meta.borderColor} bg-gradient-to-br from-[#efe7d8]/90 via-[#f3ece0] to-[#efe7d8]/90 shadow-[0_0_20px_${meta.glowColor}]`
+                            : 'border border-[#c9b99e]/80 bg-[#ebe2d2]/30 hover:border-[#bca98c]/80'
                       }`}
                     >
                       {/* Extra Golden Aura Layer when participating in an active synergy */}
@@ -6674,8 +7017,8 @@ export default function App() {
                                   transition={{ repeat: Infinity, duration: hasSynergy ? 7 : 10, ease: 'linear' }}
                                   className={`w-7 h-7 rounded-full border border-dashed flex items-center justify-center text-sm select-none ${
                                     hasSynergy
-                                      ? 'border-amber-300 bg-amber-400/20 text-amber-200 shadow-[0_0_14px_rgba(251,191,36,0.65)]'
-                                      : 'border-amber-400/50 bg-amber-500/10 shadow-[0_0_8px_rgba(245,158,11,0.3)]'
+                                      ? 'border-amber-300 bg-amber-400/20 text-[#6e4f19] shadow-[0_0_14px_rgba(251,191,36,0.65)]'
+                                      : 'border-amber-400/50 bg-[#8f6b2e]/10 shadow-[0_0_8px_rgba(245,158,11,0.3)]'
                                   }`}
                                 >
                                   ☯
@@ -6686,23 +7029,23 @@ export default function App() {
                                 </span>
                               </div>
                             ) : (
-                              <div className="w-7 h-7 rounded-full border border-stone-800 bg-stone-950/60 flex items-center justify-center text-sm opacity-60">
+                              <div className="w-7 h-7 rounded-full border border-[#c9b99e] bg-[#f0e8da]/60 flex items-center justify-center text-sm opacity-60">
                                 ☸️
                               </div>
                             )}
 
                             <div>
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className={`text-sm font-bold font-serif ${hasSynergy ? 'text-amber-100 drop-shadow-[0_0_8px_rgba(251,191,36,0.55)]' : active ? 'text-amber-200 drop-shadow-[0_0_6px_rgba(251,191,36,0.3)]' : 'text-zinc-200'}`}>
+                                <span className={`text-sm font-bold font-serif ${hasSynergy ? 'text-[#5e4315] drop-shadow-[0_0_8px_rgba(251,191,36,0.55)]' : active ? 'text-[#6e4f19] drop-shadow-[0_0_6px_rgba(251,191,36,0.3)]' : 'text-[#26211b]'}`}>
                                   {lang === 'en' ? (FORMATION_EN[form.id]?.name || form.name) : form.name}
                                 </span>
                                 {active && (
-                                  <span className="text-[11px] text-amber-300/90 font-sans">
+                                  <span className="text-[11px] text-[#7f5b1d]/90 font-sans">
                                     · {tr(lang, '护持中', 'Active')}
                                   </span>
                                 )}
                               </div>
-                              <p className="text-xs text-zinc-400 mt-0.5 leading-snug">{lang === 'en' ? (FORMATION_EN[form.id]?.desc || form.desc) : form.desc}</p>
+                              <p className="text-xs text-[#574d3f] mt-0.5 leading-snug">{lang === 'en' ? (FORMATION_EN[form.id]?.desc || form.desc) : form.desc}</p>
                             </div>
                           </div>
 
@@ -6710,17 +7053,17 @@ export default function App() {
                           {active && (
                             <div className="flex flex-col items-end shrink-0">
                               {hasSynergy ? (
-                                <span className="text-[11px] text-amber-200 font-bold bg-amber-500/20 border border-amber-400/60 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-[0_0_12px_rgba(251,191,36,0.35)]">
+                                <span className="text-[11px] text-[#6e4f19] font-bold bg-[#8f6b2e]/16 border border-amber-400/60 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-[0_0_12px_rgba(251,191,36,0.35)]">
                                   <span>✦</span>
                                   <span>金辉连携</span>
                                 </span>
                               ) : (
-                                <span className="text-[11px] text-emerald-400 font-bold bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
+                                <span className="text-[11px] text-[#2e6f5e] font-bold bg-[#2e6f5e]/14 border border-emerald-500/30 px-2.5 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
                                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
                                   周天运转
                                 </span>
                               )}
-                              <span className="text-[10px] text-zinc-500 font-sans mt-1 tracking-tight tabular-nums">
+                              <span className="text-[10px] text-[#6b5f4f] font-sans mt-1 tracking-tight tabular-nums">
                                 {hasSynergy ? '连携共鸣 100%' : '共鸣率 100%'}
                               </span>
                             </div>
@@ -6729,11 +7072,11 @@ export default function App() {
 
                         {/* Golden Synergy Resonance Strip inside card when linked */}
                         {hasSynergy && (
-                          <div className="mt-2.5 px-3 py-1.5 rounded-lg bg-amber-500/10 border border-amber-400/40 relative z-10 flex items-center justify-between gap-2 shadow-[0_0_12px_rgba(251,191,36,0.16)]">
-                            <span className="text-[11px] font-bold text-amber-200 font-serif truncate">
+                          <div className="mt-2.5 px-3 py-1.5 rounded-lg bg-[#8f6b2e]/10 border border-amber-400/40 relative z-10 flex items-center justify-between gap-2 shadow-[0_0_12px_rgba(251,191,36,0.16)]">
+                            <span className="text-[11px] font-bold text-[#6e4f19] font-serif truncate">
                               ✦ 连携：{linkedSynergies.map(s => s.name).join(' · ')}
                             </span>
-                            <span className="text-[11px] text-amber-300 font-sans shrink-0 tabular-nums">
+                            <span className="text-[11px] text-[#7f5b1d] font-sans shrink-0 tabular-nums">
                               {linkedSynergies.flatMap(s => s.bonusLabels).join(' / ')}
                             </span>
                           </div>
@@ -6753,29 +7096,29 @@ export default function App() {
                                 ]
                               }}
                               transition={{ repeat: Infinity, duration: 2.6, ease: 'easeInOut' }}
-                              className={`relative overflow-hidden p-2.5 rounded-xl bg-black/50 border flex items-center justify-between backdrop-blur-sm ${
-                                hasSynergy ? 'border-amber-400/45' : 'border-white/10'
+                              className={`relative overflow-hidden p-2.5 rounded-xl bg-[#1c1812]/35 border flex items-center justify-between backdrop-blur-sm ${
+                                hasSynergy ? 'border-amber-400/45' : 'border-[#c7b79c]'
                               }`}
                             >
                               <div className="flex items-center gap-2.5">
                                 <div className={`w-8 h-8 rounded-lg border flex items-center justify-center text-base shadow-inner shrink-0 select-none ${
-                                  hasSynergy ? 'bg-amber-500/15 border-amber-400/40' : 'bg-white/5 border-white/10'
+                                  hasSynergy ? 'bg-[#8f6b2e]/14 border-amber-400/40' : 'bg-white/5 border-[#c7b79c]'
                                 }`}>
                                   {meta.icon}
                                 </div>
                                 <div>
                                   <div className="flex items-center gap-1.5">
-                                    <span className="text-[11px] text-zinc-400">{tr(lang, '大阵加持:', 'Array Boost:')}</span>
-                                    <span className="text-[13px] font-bold text-amber-300 font-sans tracking-wide">
+                                    <span className="text-[11px] text-[#574d3f]">{tr(lang, '大阵加持:', 'Array Boost:')}</span>
+                                    <span className="text-[13px] font-bold text-[#7f5b1d] font-sans tracking-wide">
                                       {lang === 'en' && FORMATION_META_EN[form.id] ? FORMATION_META_EN[form.id].attrName : meta.attrName}
                                     </span>
-                                    <span className="text-sm font-extrabold text-amber-200 font-sans tabular-nums drop-shadow-[0_0_6px_rgba(251,191,36,0.5)]">
+                                    <span className="text-sm font-extrabold text-[#6e4f19] font-sans tabular-nums drop-shadow-[0_0_6px_rgba(251,191,36,0.5)]">
                                       {meta.formattedVal}
                                     </span>
                                   </div>
-                                  <div className="text-[11px] text-zinc-400 font-serif flex items-center gap-1">
-                                    <span className="text-amber-400/80">✦ {lang === 'en' && FORMATION_META_EN[form.id] ? FORMATION_META_EN[form.id].energyType : meta.energyType}:</span>
-                                    <span className="text-zinc-500 truncate max-w-[160px] sm:max-w-none">{lang === 'en' && FORMATION_META_EN[form.id] ? FORMATION_META_EN[form.id].streamText : meta.streamText}</span>
+                                  <div className="text-[11px] text-[#574d3f] font-serif flex items-center gap-1">
+                                    <span className="text-[#8f6b2e]/80">✦ {lang === 'en' && FORMATION_META_EN[form.id] ? FORMATION_META_EN[form.id].energyType : meta.energyType}:</span>
+                                    <span className="text-[#6b5f4f] truncate max-w-[160px] sm:max-w-none">{lang === 'en' && FORMATION_META_EN[form.id] ? FORMATION_META_EN[form.id].streamText : meta.streamText}</span>
                                   </div>
                                 </div>
                               </div>
@@ -6795,7 +7138,7 @@ export default function App() {
                                     ease: 'easeOut',
                                     delay: (idx % 3) * 0.35
                                   }}
-                                  className="absolute right-0 text-xs font-black text-amber-300 font-sans tabular-nums tracking-wider pointer-events-none select-none drop-shadow-[0_0_8px_rgba(245,158,11,0.9)] whitespace-nowrap"
+                                  className="absolute right-0 text-xs font-black text-[#7f5b1d] font-sans tabular-nums tracking-wider pointer-events-none select-none drop-shadow-[0_0_8px_rgba(245,158,11,0.9)] whitespace-nowrap"
                                 >
                                   {meta.formattedVal} ⇡
                                 </motion.div>
@@ -6814,7 +7157,7 @@ export default function App() {
                                     delay: ((idx % 3) * 0.35) + 1.1
                                   }}
                                   className={`absolute right-0 text-[10px] font-bold font-serif pointer-events-none select-none whitespace-nowrap ${
-                                    hasSynergy ? 'text-amber-200 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]' : 'text-purple-300'
+                                    hasSynergy ? 'text-[#6e4f19] drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]' : 'text-[#583b73]'
                                   }`}
                                 >
                                   {hasSynergy ? '✦ 连携金辉' : '✦ 阵力灌注'}
@@ -6823,7 +7166,7 @@ export default function App() {
                             </motion.div>
 
                             {/* Cosmic Energy Flow Conduit Bar */}
-                            <div className="w-full h-1.5 bg-stone-950/80 rounded-full overflow-hidden mt-2 border border-white/[0.03] relative">
+                            <div className="w-full h-1.5 bg-[#f0e8da]/80 rounded-full overflow-hidden mt-2 border border-white/[0.03] relative">
                               <motion.div
                                 animate={{ x: ['-100%', '200%'] }}
                                 transition={{ repeat: Infinity, duration: hasSynergy ? 1.6 : 2.2, ease: 'linear' }}
@@ -6839,16 +7182,16 @@ export default function App() {
                       </div>
 
                       {/* Card Footer: Status or Activation Button */}
-                      <div className="mt-3 flex justify-between items-center text-xs relative z-10 pt-2.5 border-t border-white/[0.04]">
+                      <div className="mt-3 flex justify-between items-center text-xs relative z-10 pt-2.5 border-t border-[#e3d9c7]">
                         {active ? (
                           <>
-                            <span className="text-[11px] text-zinc-500 font-sans">
+                            <span className="text-[11px] text-[#6b5f4f] font-sans">
                               {hasSynergy ? '金色阵纹共鸣 · 永久护持洞天' : '已融合法器核心 · 永久护持洞天'}
                             </span>
                             <span className={`text-[11px] font-sans font-medium flex items-center gap-1 px-2.5 py-0.5 rounded border ${
                               hasSynergy
-                                ? 'text-amber-200 bg-amber-500/15 border-amber-400/40 shadow-[0_0_10px_rgba(251,191,36,0.2)]'
-                                : 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                                ? 'text-[#6e4f19] bg-[#8f6b2e]/14 border-amber-400/40 shadow-[0_0_10px_rgba(251,191,36,0.2)]'
+                                : 'text-[#2e6f5e] bg-[#2e6f5e]/10 border-emerald-500/20'
                             }`}>
                               <span className={`w-1.5 h-1.5 rounded-full animate-ping ${hasSynergy ? 'bg-amber-300' : 'bg-emerald-400'}`}></span>
                               {hasSynergy ? '连携金辉盛放' : '大阵威能盛放中'}
@@ -6856,15 +7199,15 @@ export default function App() {
                           </>
                         ) : (
                           <>
-                            <span className="text-xs text-zinc-400 italic tabular-nums">
-                              需 {matName}: <span className={ownedMat >= matQty ? 'text-zinc-200' : 'text-rose-400'}>{ownedMat}</span>/{matQty}
+                            <span className="text-xs text-[#574d3f] italic tabular-nums">
+                              需 {matName}: <span className={ownedMat >= matQty ? 'text-[#26211b]' : 'text-[#a63a2a]'}>{ownedMat}</span>/{matQty}
                             </span>
                             <button
                               onClick={() => setupFormation(form)}
-                              className="h-8 px-3.5 border border-purple-500/30 text-[#c4b5fd] hover:text-white rounded-lg hover:bg-purple-500/20 active:scale-95 text-xs font-sans transition-all flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+                              className="h-8 px-3.5 border border-[#8f6b2e]/40 text-[#a63a2a] hover:text-[#1f1c17] rounded-lg hover:bg-[#4a3560]/14 active:scale-95 text-xs font-sans transition-all flex items-center gap-1 shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               <span>筑阵：灵石</span>
-                              <span className="font-bold text-amber-300 tabular-nums">{form.cost}</span>
+                              <span className="font-bold text-[#7f5b1d] tabular-nums">{form.cost}</span>
                             </button>
                           </>
                         )}
@@ -6926,7 +7269,7 @@ export default function App() {
             exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
             onClick={() => setShowResetConfirm(false)}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+            className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#1c1812]/50 backdrop-blur-md"
           >
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 8 }}
@@ -6934,16 +7277,16 @@ export default function App() {
               exit={{ opacity: 0, scale: 0.95 }}
               transition={{ duration: 0.16 }}
               onClick={e => e.stopPropagation()}
-              className="max-w-sm w-full p-6 border border-rose-500/30 bg-[#0b0b14] rounded-2xl space-y-4 shadow-2xl text-center"
+              className="max-w-sm w-full p-6 border border-rose-500/30 bg-[#f7f2e8] rounded-2xl space-y-4 shadow-2xl text-center"
             >
-              <div className="w-10 h-10 rounded-full bg-rose-500/15 border border-rose-400/30 flex items-center justify-center mx-auto">
-                <Trash2 size={18} className="text-rose-400" />
+              <div className="w-10 h-10 rounded-full bg-[#a63a2a]/12 border border-rose-400/30 flex items-center justify-center mx-auto">
+                <Trash2 size={18} className="text-[#a63a2a]" />
               </div>
               <div className="space-y-1.5">
-                <h3 className="text-sm font-bold text-zinc-100 tracking-wider">
+                <h3 className="text-sm font-bold text-[#1f1c17] tracking-wider">
                   {tr(lang, '确认重置存档？', 'Reset All Progress?')}
                 </h3>
-                <p className="text-xs text-zinc-400 font-sans leading-relaxed">
+                <p className="text-xs text-[#574d3f] font-sans leading-relaxed">
                   {tr(lang, '此操作将清除本地全部修为、物品与轮回记录，且无法撤销。建议先在设置中导出存档码。', 'This permanently clears all local progress and cannot be undone. Export your save code first if needed.')}
                 </p>
               </div>
@@ -6951,14 +7294,14 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => setShowResetConfirm(false)}
-                  className="flex-1 h-10 rounded-xl border border-white/12 text-zinc-200 hover:bg-white/[0.06] text-xs font-medium cursor-pointer transition-colors"
+                  className="flex-1 h-10 rounded-xl border border-[#c1b094] text-[#26211b] hover:bg-[#e3d9c7] text-xs font-medium cursor-pointer transition-colors"
                 >
                   {tr(lang, '取消', 'Cancel')}
                 </button>
                 <button
                   type="button"
                   onClick={confirmHardReset}
-                  className="flex-1 h-10 rounded-xl border border-rose-500/50 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-semibold cursor-pointer transition-colors"
+                  className="flex-1 h-10 rounded-xl border border-rose-500/50 bg-[#a63a2a]/16 hover:bg-[#a63a2a]/22 text-[#7d261a] text-xs font-semibold cursor-pointer transition-colors"
                 >
                   {tr(lang, '确认重置', 'Reset Save')}
                 </button>
@@ -6967,6 +7310,21 @@ export default function App() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* 11. Branching Realm Encounter Modal */}
+      <AnimatePresence>
+        {activeEncounter && (
+          <EncounterModal
+            lang={lang}
+            event={activeEncounter}
+            stones={S.stones}
+            onChoose={handleEncounterChoice}
+            onClose={() => setActiveEncounter(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      <OfflineIndicator lang={lang} />
 
     </div>
   );

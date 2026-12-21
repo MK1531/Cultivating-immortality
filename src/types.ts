@@ -900,6 +900,12 @@ export interface GameState {
   lastActiveAt?: number;
   towerFloor?: number;
   towerBestFloor?: number;
+  spiritualRoot?: { id: string; tier: 'common' | 'rare' | 'epic' | 'mythic' };
+  itemAffixes?: Record<string, { type: 'crit' | 'lifesteal' | 'pierce' | 'atkPct' | 'defPct' | 'hpPct' | 'cultEff' | 'luck'; value: number; rarity: 'common' | 'rare' | 'epic' | 'mythic' }[]>;
+  petExpeditions?: { petId: string; routeId: string; startTime: number; endTime: number }[];
+  auctionBoughtIds?: string[];
+  auctionManualSeedOffset?: number;
+  autoSellWeakGear?: boolean;
 }
 
 export const INITIAL_STATE: GameState = {
@@ -1001,4 +1007,9 @@ export const INITIAL_STATE: GameState = {
   lastActiveAt: Date.now(),
   towerFloor: 1,
   towerBestFloor: 0,
+  itemAffixes: {},
+  petExpeditions: [],
+  auctionBoughtIds: [],
+  auctionManualSeedOffset: 0,
+  autoSellWeakGear: false,
 };

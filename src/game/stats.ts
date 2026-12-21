@@ -12,6 +12,8 @@ import {
   SectTechnique,
   FormationSynergy,
 } from '../types';
+import { getRootMeta } from '../data/roots';
+import type { ItemAffix } from '../data/affixes';
 
 export const EVOLVED_PET_META: Record<
   string,
@@ -121,9 +123,36 @@ export const getKarmaBonus = (state: GameState) => {
   };
 };
 
+export const getRootBonus = (state: GameState) => getRootMeta(state.spiritualRoot);
+
+export const getAffixTotals = (state: GameState) => {
+  const totals = {
+    crit: 0,
+    lifesteal: 0,
+    pierce: 0,
+    atkPct: 0,
+    defPct: 0,
+    hpPct: 0,
+    cultEff: 0,
+    luck: 0,
+  };
+  const affixesMap = state.itemAffixes || {};
+  Object.values(state.equipped || {}).forEach(id => {
+    if (!id) return;
+    const list: ItemAffix[] = affixesMap[id] || [];
+    list.forEach(a => {
+      if (a.type in totals) {
+        totals[a.type] += a.value;
+      }
+    });
+  });
+  return totals;
+};
+
 export const calcLuck = (state: GameState): number => {
   const formBonus = getFormationBonus(state);
-  let base = state.luck + (formBonus.luck || 0);
+  const affix = getAffixTotals(state);
+  let base = state.luck + (formBonus.luck || 0) + affix.luck;
   if (state.activeCompanion === 'hanli') {
     base += 3;
   }
@@ -137,11 +166,15 @@ export const calcMaxHp = (state: GameState): number => {
   const dh = getDaoHeartBonus(state);
   const tw = getTribWeaponBonus(state);
   const karma = getKarmaBonus(state);
+  const root = getRootBonus(state);
+  const affix = getAffixTotals(state);
   const r = REALMS[state.realm] || REALMS[0];
   let base = 80 + state.bone * 8 + r.hp + state.eqHp + ench.hp + tw.hp + (dh.hpBonus || 0);
   if (formBonus.hp) base = Math.floor(base * (1 + formBonus.hp));
   if (formBonus.all) base = Math.floor(base * (1 + formBonus.all));
   if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
+  if (root.hpPct) base = Math.floor(base * (1 + root.hpPct));
+  if (affix.hpPct) base = Math.floor(base * (1 + affix.hpPct / 100));
   base = Math.floor(base * karma.statMult);
   return base;
 };
@@ -158,6 +191,8 @@ export const calcAtk = (state: GameState): number => {
   const sectTech = getSectTechBonus(state);
   const tw = getTribWeaponBonus(state);
   const karma = getKarmaBonus(state);
+  const root = getRootBonus(state);
+  const affix = getAffixTotals(state);
   const r = REALMS[state.realm] || REALMS[0];
   let base = 5 + state.bone * 1.5 + r.atk + state.eqAtk + tw.atk + (dh.atkBonus || 0);
   if (formBonus.atkPct) base = Math.floor(base * (1 + formBonus.atkPct));
@@ -165,6 +200,8 @@ export const calcAtk = (state: GameState): number => {
   if (petBonus.atkPct) base = Math.floor(base * (1 + petBonus.atkPct));
   if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
   if (sectTech.effect === 'atk' && sectTech.val) base = Math.floor(base * (1 + sectTech.val));
+  if (root.atkPct) base = Math.floor(base * (1 + root.atkPct));
+  if (affix.atkPct) base = Math.floor(base * (1 + affix.atkPct / 100));
   if (state.activeCompanion === 'feiyu') base = Math.floor(base * 1.03);
   base = Math.floor(base * karma.statMult);
   return Math.floor(base + (getEnchantBonus(state).atk || 0));
@@ -176,12 +213,16 @@ export const calcDef = (state: GameState): number => {
   const dh = getDaoHeartBonus(state);
   const tw = getTribWeaponBonus(state);
   const karma = getKarmaBonus(state);
+  const root = getRootBonus(state);
+  const affix = getAffixTotals(state);
   const r = REALMS[state.realm] || REALMS[0];
   let base = 3 + state.bone * 1.0 + r.def + state.eqDef + tw.def + (dh.defBonus || 0);
   if (formBonus.defPct) base = Math.floor(base * (1 + formBonus.defPct));
   if (formBonus.all) base = Math.floor(base * (1 + formBonus.all));
   if (petBonus.defPct) base = Math.floor(base * (1 + petBonus.defPct));
   if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
+  if (root.defPct) base = Math.floor(base * (1 + root.defPct));
+  if (affix.defPct) base = Math.floor(base * (1 + affix.defPct / 100));
   if (state.activeCompanion === 'feiyu') base = Math.floor(base * 1.05);
   base = Math.floor(base * karma.statMult);
   return Math.floor(base + (getEnchantBonus(state).def || 0));
@@ -191,7 +232,9 @@ export const calcEff = (state: GameState): number => {
   const formBonus = getFormationBonus(state);
   const dh = getDaoHeartBonus(state);
   const karma = getKarmaBonus(state);
-  return (1 + state.wit * 0.06 + state.eqEff + (formBonus.cultEff || 0) + (dh.cultBonus || 0)) * karma.cultMult;
+  const root = getRootBonus(state);
+  const affix = getAffixTotals(state);
+  return (1 + state.wit * 0.06 + state.eqEff + (formBonus.cultEff || 0) + (dh.cultBonus || 0) + affix.cultEff / 100) * karma.cultMult * root.cultMult;
 };
 
 export const updateEquipmentBonuses = (equipped: GameState['equipped'], equipLv: Record<string, number>) => {
@@ -281,6 +324,27 @@ export const findBestGearForSlots = (state: GameState): {
   });
 
   return { nextEquipped, changedCount };
+};
+
+export const isGearWeakerThanEquipped = (state: GameState, itemId: string): boolean => {
+  const def = ITEMS.find(x => x.id === itemId);
+  if (!def) return false;
+  let slot: keyof GameState['equipped'] | null = null;
+  if (def.effect === 'atk') slot = 'weapon';
+  else if (def.effect === 'def') slot = 'armor';
+  else if (def.effect === 'hp') slot = 'accessory';
+  else if (def.effect === 'eff') slot = 'ring';
+  if (!slot) return false;
+  const eqId = state.equipped?.[slot];
+  if (!eqId || eqId === itemId) return false;
+  const eqDef = ITEMS.find(x => x.id === eqId);
+  if (!eqDef) return false;
+  const curLv = state.equipLv?.[eqId] || 0;
+  const candLv = state.equipLv?.[itemId] || 0;
+  const mult = slot === 'ring' ? 0.2 : 0.3;
+  const curVal = eqDef.val * (1 + curLv * mult);
+  const candVal = def.val * (1 + candLv * mult);
+  return candVal < curVal;
 };
 
 export const calcReincarnationKarma = (state: GameState): number => {
