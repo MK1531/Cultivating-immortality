@@ -21,6 +21,18 @@ export interface Item {
   effect: string;
   val: number;
   recipeId?: string;
+  blueprintId?: string;
+}
+
+export interface ArtifactBlueprint {
+  id: string;
+  name: string;
+  result: string;
+  slot: 'weapon' | 'armor' | 'ring' | 'accessory';
+  materials: { id: string; qty: number }[];
+  stoneCost: number;
+  desc: string;
+  minLevel: number;
 }
 
 export interface Monster {
@@ -285,6 +297,25 @@ export const ITEMS: Item[] = [
   { id: 'scroll_stone_up', name: '玄铁精粹方卷', desc: '研习解锁【玄铁精粹炼制】', price: 900, effect: 'recipe', val: 0, recipeId: 'rcp_stone_up' },
   { id: 'scroll_pill_enlight', name: '悟道丹方卷', desc: '研习解锁【悟道丹方】', price: 1500, effect: 'recipe', val: 0, recipeId: 'rcp_pill_enlight' },
   { id: 'scroll_pill_life', name: '回春丹方卷', desc: '研习解锁【回春丹方】', price: 1800, effect: 'recipe', val: 0, recipeId: 'rcp_pill_life' },
+  // Rare Ores for Artifact Crafting (炼器坊)
+  { id: 'ore_cold_iron', name: '寒铁矿', desc: '炼器灵矿，可锻造寒铁流霜剑、玄铁甲', price: 180, effect: 'mat', val: 0 },
+  { id: 'ore_star_silver', name: '星辰银', desc: '采自星辉的罕见银矿，中阶炼器主材', price: 480, effect: 'mat', val: 0 },
+  { id: 'ore_flame_gold', name: '赤炎金', desc: '地火淬炼的稀世赤金，高阶神兵熔材', price: 1200, effect: 'mat', val: 0 },
+  { id: 'ore_void_jade', name: '太虚玄晶', desc: '虚空凝结的绝世晶髓，仙阶法器核心', price: 3200, effect: 'mat', val: 0 },
+  // Crafted Weapons & Armor
+  { id: 'sword_cold_iron', name: '寒铁流霜剑', desc: '攻击 +55', price: 950, effect: 'atk', val: 55 },
+  { id: 'armor_star_silver', name: '星辰银纹甲', desc: '防御 +72', price: 1350, effect: 'def', val: 72 },
+  { id: 'sword_flame_gold', name: '赤炎斩岳剑', desc: '攻击 +135', price: 3400, effect: 'atk', val: 135 },
+  { id: 'armor_flame_gold', name: '赤炎玄鳞甲', desc: '防御 +155', price: 4200, effect: 'def', val: 155 },
+  { id: 'sword_void_jade', name: '太虚破晓剑', desc: '攻击 +310', price: 9800, effect: 'atk', val: 310 },
+  { id: 'armor_void_jade', name: '太虚混沌铠', desc: '防御 +360', price: 11200, effect: 'def', val: 360 },
+  // Blueprint Scrolls
+  { id: 'bp_scroll_gold_sword', name: '金阳剑图谱', desc: '研习解锁【金阳剑图谱】', price: 400, effect: 'blueprint', val: 0, blueprintId: 'bp_sword_gold' },
+  { id: 'bp_scroll_star_armor', name: '星辰银纹甲图谱', desc: '研习解锁【星辰银纹甲图谱】', price: 650, effect: 'blueprint', val: 0, blueprintId: 'bp_armor_star_silver' },
+  { id: 'bp_scroll_flame_sword', name: '赤炎斩岳剑图谱', desc: '研习解锁【赤炎斩岳剑图谱】', price: 1500, effect: 'blueprint', val: 0, blueprintId: 'bp_sword_flame_gold' },
+  { id: 'bp_scroll_flame_armor', name: '赤炎玄鳞甲图谱', desc: '研习解锁【赤炎玄鳞甲图谱】', price: 1800, effect: 'blueprint', val: 0, blueprintId: 'bp_armor_flame_gold' },
+  { id: 'bp_scroll_void_sword', name: '太虚破晓剑图谱', desc: '研习解锁【太虚破晓剑图谱】', price: 3600, effect: 'blueprint', val: 0, blueprintId: 'bp_sword_void_jade' },
+  { id: 'bp_scroll_void_armor', name: '太虚混沌铠图谱', desc: '研习解锁【太虚混沌铠图谱】', price: 4200, effect: 'blueprint', val: 0, blueprintId: 'bp_armor_void_jade' },
 ];
 
 export const MONSTERS: Monster[] = [
@@ -355,6 +386,89 @@ export const RECIPES: Recipe[] = [
   { id: 'rcp_pill_soul', name: '养魂丹方', result: 'pill_soul', need: 5, yield: 1, desc: '灵芝×3 + 灵草×2 → 养魂丹' },
 ];
 
+export const ARTIFACT_BLUEPRINTS: ArtifactBlueprint[] = [
+  {
+    id: 'bp_sword_cold_iron',
+    name: '寒铁流霜剑图谱',
+    result: 'sword_cold_iron',
+    slot: 'weapon',
+    materials: [{ id: 'ore_cold_iron', qty: 2 }, { id: 'stone_up', qty: 1 }],
+    stoneCost: 200,
+    desc: '寒铁矿×2 + 玄铁精粹×1 → 寒铁流霜剑',
+    minLevel: 1,
+  },
+  {
+    id: 'bp_armor_iron',
+    name: '玄铁甲图谱',
+    result: 'armor_iron',
+    slot: 'armor',
+    materials: [{ id: 'stone_up', qty: 2 }, { id: 'ore_cold_iron', qty: 1 }],
+    stoneCost: 180,
+    desc: '玄铁精粹×2 + 寒铁矿×1 → 玄铁甲',
+    minLevel: 1,
+  },
+  {
+    id: 'bp_sword_gold',
+    name: '金阳剑图谱',
+    result: 'sword_gold',
+    slot: 'weapon',
+    materials: [{ id: 'stone_up', qty: 2 }, { id: 'ore_star_silver', qty: 1 }],
+    stoneCost: 260,
+    desc: '玄铁精粹×2 + 星辰银×1 → 金阳剑',
+    minLevel: 1,
+  },
+  {
+    id: 'bp_armor_star_silver',
+    name: '星辰银纹甲图谱',
+    result: 'armor_star_silver',
+    slot: 'armor',
+    materials: [{ id: 'ore_star_silver', qty: 2 }, { id: 'stone_up', qty: 2 }],
+    stoneCost: 420,
+    desc: '星辰银×2 + 玄铁精粹×2 → 星辰银纹甲',
+    minLevel: 2,
+  },
+  {
+    id: 'bp_sword_flame_gold',
+    name: '赤炎斩岳剑图谱',
+    result: 'sword_flame_gold',
+    slot: 'weapon',
+    materials: [{ id: 'ore_flame_gold', qty: 2 }, { id: 'stone_high', qty: 2 }],
+    stoneCost: 950,
+    desc: '赤炎金×2 + 天外陨铁×2 → 赤炎斩岳剑',
+    minLevel: 3,
+  },
+  {
+    id: 'bp_armor_flame_gold',
+    name: '赤炎玄鳞甲图谱',
+    result: 'armor_flame_gold',
+    slot: 'armor',
+    materials: [{ id: 'ore_flame_gold', qty: 2 }, { id: 'ore_star_silver', qty: 2 }, { id: 'stone_high', qty: 1 }],
+    stoneCost: 1100,
+    desc: '赤炎金×2 + 星辰银×2 + 天外陨铁×1 → 赤炎玄鳞甲',
+    minLevel: 3,
+  },
+  {
+    id: 'bp_sword_void_jade',
+    name: '太虚破晓剑图谱',
+    result: 'sword_void_jade',
+    slot: 'weapon',
+    materials: [{ id: 'ore_void_jade', qty: 2 }, { id: 'ore_flame_gold', qty: 2 }, { id: 'stone_high', qty: 2 }],
+    stoneCost: 2400,
+    desc: '太虚玄晶×2 + 赤炎金×2 + 天外陨铁×2 → 太虚破晓剑',
+    minLevel: 5,
+  },
+  {
+    id: 'bp_armor_void_jade',
+    name: '太虚混沌铠图谱',
+    result: 'armor_void_jade',
+    slot: 'armor',
+    materials: [{ id: 'ore_void_jade', qty: 2 }, { id: 'ore_flame_gold', qty: 2 }, { id: 'stone_high', qty: 3 }],
+    stoneCost: 2800,
+    desc: '太虚玄晶×2 + 赤炎金×2 + 天外陨铁×3 → 太虚混沌铠',
+    minLevel: 5,
+  },
+];
+
 export const ZONES: Zone[] = [
   {
     name: '青木森林', desc: '低阶妖兽出没，盛产灵药', minRealm: 0, color: '#2a5a2a', floors: 3,
@@ -362,6 +476,7 @@ export const ZONES: Zone[] = [
     loot: [
       { id: 'herb', weight: 40, name: '灵草' }, { id: 'pill_basic', weight: 25, name: '聚气丹' },
       { id: 'herb_adv', weight: 10, name: '灵芝' }, { id: 'stone_up', weight: 5, name: '玄铁精粹' },
+      { id: 'ore_cold_iron', weight: 15, name: '寒铁矿' },
     ],
     boss: { name: '青木蛇王', hp: 200, atk: 20, def: 8, stoneReward: 220, cultReward: 100, loot: 'herb_adv' },
     specialChance: 0.06,
@@ -373,7 +488,8 @@ export const ZONES: Zone[] = [
     loot: [
       { id: 'herb_adv', weight: 30, name: '灵芝' }, { id: 'pill_adv', weight: 25, name: '培元丹' },
       { id: 'pill_spirit', weight: 20, name: '凝神丹' }, { id: 'stone_up', weight: 15, name: '玄铁精粹' },
-      { id: 'sword_iron', weight: 5, name: '铁剑' },
+      { id: 'sword_iron', weight: 5, name: '铁剑' }, { id: 'ore_cold_iron', weight: 18, name: '寒铁矿' },
+      { id: 'ore_star_silver', weight: 10, name: '星辰银' }, { id: 'bp_scroll_gold_sword', weight: 4, name: '金阳剑图谱' },
     ],
     boss: { name: '峡谷石魔', hp: 500, atk: 45, def: 25, stoneReward: 650, cultReward: 320, loot: 'pill_adv' },
     specialChance: 0.08,
@@ -386,6 +502,8 @@ export const ZONES: Zone[] = [
       { id: 'pill_adv', weight: 25, name: '培元丹' }, { id: 'pill_gold', weight: 15, name: '金丹玉露' },
       { id: 'pill_realm', weight: 8, name: '破境丹' }, { id: 'stone_high', weight: 12, name: '天外陨铁' },
       { id: 'armor_cloth', weight: 10, name: '灵蚕衣' }, { id: 'ring', weight: 3, name: '纳灵戒' },
+      { id: 'ore_star_silver', weight: 16, name: '星辰银' }, { id: 'ore_flame_gold', weight: 10, name: '赤炎金' },
+      { id: 'bp_scroll_star_armor', weight: 4, name: '星辰银纹甲图谱' }, { id: 'bp_scroll_flame_sword', weight: 3, name: '赤炎斩岳剑图谱' },
     ],
     boss: { name: '遗迹守卫', hp: 1500, atk: 120, def: 60, stoneReward: 1800, cultReward: 1000, loot: 'sword_gold' },
     specialChance: 0.12,
@@ -398,7 +516,8 @@ export const ZONES: Zone[] = [
       { id: 'pill_gold', weight: 25, name: '金丹玉露' }, { id: 'pill_realm', weight: 15, name: '破境丹' },
       { id: 'stone_high', weight: 18, name: '天外陨铁' }, { id: 'sword_gold', weight: 10, name: '金阳剑' },
       { id: 'armor_iron', weight: 8, name: '玄铁甲' }, { id: 'manual_basic', weight: 8, name: '基础心法' },
-      { id: 'manual_adv', weight: 3, name: '玄天心法' },
+      { id: 'manual_adv', weight: 3, name: '玄天心法' }, { id: 'ore_flame_gold', weight: 16, name: '赤炎金' },
+      { id: 'ore_void_jade', weight: 8, name: '太虚玄晶' }, { id: 'bp_scroll_void_sword', weight: 3, name: '太虚破晓剑图谱' },
     ],
     boss: { name: '雷域之主', hp: 5000, atk: 400, def: 200, stoneReward: 6000, cultReward: 6000, loot: 'sword_ancient' },
     specialChance: 0.18,
@@ -547,6 +666,11 @@ export const SECT_SHOP_ITEMS: SectShopItem[] = [
   { id: 'ring', quantity: 1, cost: 650, name: '纳灵戒', minRank: 2 },
   { id: 'manual_adv', quantity: 1, cost: 950, name: '玄天心法', minRank: 2 },
   { id: 'pill_fortune', quantity: 1, cost: 1100, name: '天运灵丹', minRank: 3 },
+  { id: 'ore_cold_iron', quantity: 2, cost: 110, name: '寒铁矿' },
+  { id: 'ore_star_silver', quantity: 2, cost: 260, name: '星辰银', minRank: 1 },
+  { id: 'ore_flame_gold', quantity: 1, cost: 420, name: '赤炎金', minRank: 2 },
+  { id: 'ore_void_jade', quantity: 1, cost: 880, name: '太虚玄晶', minRank: 3 },
+  { id: 'bp_scroll_flame_armor', quantity: 1, cost: 580, name: '赤炎玄鳞甲图谱', minRank: 2 },
 ];
 
 export const SECT_TECHNIQUES: SectTechnique[] = [
@@ -602,6 +726,8 @@ export const ACHIEVEMENTS: Achievement[] = [
   { id: 'elixir', name: '炼制极品', desc: '炼制出极品丹药', icon: '🌟', reward: 300 },
   { id: 'legendary', name: '传奇修士', desc: '境界达到化神后期', icon: '🌌', reward: 800 },
   { id: 'immortal', name: '飞升成仙', desc: '飞升飞升境', icon: '🚀', reward: 1000 },
+  { id: 'artifact_5', name: '初窥器道', desc: '在炼器坊铸造5件法器或护甲', icon: '⚒', reward: 250 },
+  { id: 'artifact_20', name: '神兵天匠', desc: '在炼器坊铸造20件法器或护甲', icon: '🔱', reward: 600 },
 ];
 
 export interface Relation {
@@ -709,6 +835,10 @@ export interface GameState {
   caveLv: number;
   alchemyLv: number;
   alchemyExp: number;
+  artifactLv: number;
+  artifactExp: number;
+  blueprints: string[];
+  totalForged: number;
   pets: { id: string; lv: number; exp?: number; affinity: number }[];
   activePet: string | null;
   activeFormations: string[];
@@ -764,7 +894,9 @@ export const INITIAL_STATE: GameState = {
   season: 0,
   inv: [
     { id: 'pill_basic', qty: 2 },
-    { id: 'herb', qty: 3 }
+    { id: 'herb', qty: 3 },
+    { id: 'ore_cold_iron', qty: 2 },
+    { id: 'stone_up', qty: 1 },
   ],
   skills: ['fire'],
   btBoost: 0,
@@ -787,6 +919,10 @@ export const INITIAL_STATE: GameState = {
   caveLv: 0,
   alchemyLv: 1,
   alchemyExp: 0,
+  artifactLv: 1,
+  artifactExp: 0,
+  blueprints: ['bp_sword_cold_iron', 'bp_armor_iron'],
+  totalForged: 0,
   pets: [],
   activePet: null,
   activeFormations: [],

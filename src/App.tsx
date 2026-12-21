@@ -2,14 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import {
   Flame, ShoppingBag, Scroll, User, Volume2, VolumeX, Save, Trash2, ChevronRight, ChevronLeft,
-  Feather, BookOpen, Lock, Pause, RefreshCw
+  Feather, BookOpen, Lock, Pause, RefreshCw, Hammer, Sparkles, Shield, Sword
 } from 'lucide-react';
 import {
   REALMS, ITEMS, MONSTERS, SKILLS, HEART_METHODS, MISSION_TYPES, SECTS,
-  RECIPES, ZONES, PILL_QUALITIES, CAVE_LEVELS, PET_TYPES, FORMATIONS, FORMATION_SYNERGIES,
+  RECIPES, ARTIFACT_BLUEPRINTS, ZONES, PILL_QUALITIES, CAVE_LEVELS, PET_TYPES, FORMATIONS, FORMATION_SYNERGIES,
   TRIBULATION_REALMS, DAO_HEART, SPIRIT_ITEMS, SECT_TECHNIQUES, SECT_SHOP_ITEMS,
   PET_EVOLUTIONS, TRIBULATION_WEAPONS, ACHIEVEMENTS, GameState, INITIAL_STATE,
-  Realm, Item, Skill, HeartMethod, Sect, Recipe, Zone, SpiritItem, SectTechnique,
+  Realm, Item, Skill, HeartMethod, Sect, Recipe, ArtifactBlueprint, Zone, SpiritItem, SectTechnique,
   MissionType, Relation, DEFAULT_RELATIONS, FormationSynergy
 } from './types';
 
@@ -217,8 +217,9 @@ export default function App() {
     }
   });
 
-  const [activeTab, setActiveTab] = useState<'cultivate' | 'sect' | 'alchemy' | 'adventure' | 'dao' | 'achievements' | 'companions'>('cultivate');
+  const [activeTab, setActiveTab] = useState<'cultivate' | 'sect' | 'alchemy' | 'artifacts' | 'adventure' | 'dao' | 'achievements' | 'companions'>('cultivate');
   const [sectSubTab, setSectSubTab] = useState<'overview' | 'missions' | 'techs'>('overview');
+  const [artifactSubTab, setArtifactSubTab] = useState<'forge' | 'enchant'>('forge');
   const [companionSubTab, setCompanionSubTab] = useState<'relations' | 'pets'>('relations');
   const [mobilePane, setMobilePane] = useState<'play' | 'status' | 'treasure' | 'log'>('play');
   const [cultivateMobileSub, setCultivateMobileSub] = useState<'meditate' | 'affairs' | 'heartMethods'>('meditate');
@@ -226,6 +227,7 @@ export default function App() {
   const [sectMissionPage, setSectMissionPage] = useState(0);
   const [sectTechPage, setSectTechPage] = useState(0);
   const [alchemyPage, setAlchemyPage] = useState(0);
+  const [artifactPage, setArtifactPage] = useState(0);
   const [spiritPage, setSpiritPage] = useState(0);
   const [companionMobileIdx, setCompanionMobileIdx] = useState(0);
   const [petMobileIdx, setPetMobileIdx] = useState(0);
@@ -237,8 +239,8 @@ export default function App() {
   ]);
 
   const [activeModal, setActiveModal] = useState<string | null>(null);
-  const [invFilter, setInvFilter] = useState<'all' | 'pill' | 'equip' | 'mat' | 'manual' | 'recipe'>('all');
-  const [shopFilter, setShopFilter] = useState<'all' | 'pill' | 'equip' | 'mat' | 'manual' | 'recipe'>('all');
+  const [invFilter, setInvFilter] = useState<'all' | 'pill' | 'equip' | 'mat' | 'manual' | 'recipe' | 'blueprint'>('all');
+  const [shopFilter, setShopFilter] = useState<'all' | 'pill' | 'equip' | 'mat' | 'manual' | 'recipe' | 'blueprint'>('all');
   const [isMuted, setIsMuted] = useState(false);
   const [secludeHours, setSecludeHours] = useState<number>(2);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -1237,6 +1239,19 @@ export default function App() {
       const updatedInv = useSuccessful();
       setS(prev => ({ ...prev, inv: updatedInv, recipes: [...prev.recipes, item.recipeId!] }));
       addLog(`✦ 研习【${item.name}】成功！已解锁丹方【${rcp?.name || item.recipeId}】！`, 'gold');
+    } else if (item.effect === 'blueprint' && item.blueprintId) {
+      if ((S.blueprints || []).includes(item.blueprintId)) {
+        addLog('此炼器图谱早已铭记于心，可直接出售换取灵石。', 'system');
+        return;
+      }
+      const bp = ARTIFACT_BLUEPRINTS.find(b => b.id === item.blueprintId);
+      const updatedInv = useSuccessful();
+      setS(prev => ({
+        ...prev,
+        inv: updatedInv,
+        blueprints: [...(prev.blueprints || []), item.blueprintId!]
+      }));
+      addLog(`✦ 研习【${item.name}】成功！已解锁炼器图谱【${bp?.name || item.blueprintId}】！`, 'gold');
     } else if (['atk', 'def', 'hp', 'eff'].includes(item.effect)) {
       let slot: 'weapon' | 'armor' | 'ring' | 'accessory' = 'weapon';
       if (item.effect === 'atk') slot = 'weapon';
@@ -2133,52 +2148,206 @@ export default function App() {
     }));
   };
 
-  // Enchantments
-  const triggerEnchantment = (itemId: string) => {
+  // Artifact Crafting, Enhancing & Enchantments
+  const craftArtifact = (bp: ArtifactBlueprint) => {
+    const ownedBps = S.blueprints || [];
+    const curLv = S.artifactLv || 1;
+    if (!ownedBps.includes(bp.id)) {
+      addLog(`尚未掌握【${bp.name}】，可在万宝坊市、宗门秘藏或秘境中获取。`, 'danger');
+      return;
+    }
+    if (curLv < bp.minLevel) {
+      addLog(`炼器火候不足！铸造【${bp.name}】需要炼器坊达到 Lv.${bp.minLevel}。`, 'danger');
+      return;
+    }
+    if (S.stones < bp.stoneCost) {
+      addLog(`灵石匮乏，熔炉启火需要 ${bp.stoneCost} 灵石。`, 'danger');
+      return;
+    }
+    for (const mat of bp.materials) {
+      if (countItem(mat.id) < mat.qty) {
+        const matName = ITEMS.find(x => x.id === mat.id)?.name || mat.id;
+        addLog(`仙材不足！缺少【${matName}】×${mat.qty}。`, 'danger');
+        return;
+      }
+    }
+
+    let nextInv = S.inv.map(i => ({ ...i }));
+    for (const mat of bp.materials) {
+      const idx = nextInv.findIndex(i => i.id === mat.id);
+      if (idx !== -1) {
+        nextInv[idx].qty -= mat.qty;
+      }
+    }
+    nextInv = nextInv.filter(i => i.qty > 0);
+
+    const existing = nextInv.find(i => i.id === bp.result);
+    if (existing) existing.qty += 1;
+    else nextInv.push({ id: bp.result, qty: 1 });
+
+    const roll = Math.random() - S.luck * 0.005 - (curLv - 1) * 0.03;
+    let bonusLv = 0;
+    let qualityLabel = '凡品精铸';
+    if (roll < 0.08) {
+      bonusLv = 2;
+      qualityLabel = '天品神兵';
+      playSound('breakthrough', isMuted);
+      addLog(`✦✦ 赤霞冲霄！器成引动天地共鸣，锻出【${qualityLabel}】！✦✦`, 'gold');
+    } else if (roll < 0.30) {
+      bonusLv = 1;
+      qualityLabel = '宝器佳作';
+      playSound('loot', isMuted);
+    } else {
+      playSound('loot', isMuted);
+    }
+
+    const prevEquipLv = S.equipLv[bp.result] || 0;
+    const nextEquipLv = bonusLv > 0 && bonusLv > prevEquipLv
+      ? { ...S.equipLv, [bp.result]: bonusLv }
+      : S.equipLv;
+
+    const expAdded = 18 + bp.minLevel * 12;
+    let nextExp = (S.artifactExp || 0) + expAdded;
+    let nextLv = curLv;
+    const req = nextLv * 60;
+    if (nextExp >= req && nextLv < 10) {
+      nextExp -= req;
+      nextLv++;
+      addLog(`[器道升华] 地火纯青，晋升炼器宗师 Lv.${nextLv}！`, 'success');
+    }
+
+    const resultItem = ITEMS.find(x => x.id === bp.result);
+    const bonuses = updateEquipmentBonuses(S.equipped, nextEquipLv);
+    addLog(`⚒ 锤落星飞！成功铸造【${resultItem?.name || bp.result}】[${qualityLabel}]${bonusLv > 0 && bonusLv > prevEquipLv ? `，灵阶直达 +${bonusLv}` : ''}。炼器经验 +${expAdded}。`, 'success');
+    addFloat(`✦ 铸成【${resultItem?.name || bp.result}】`, bonusLv >= 2 ? '#fbbf24' : '#f59e0b');
+
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones - bp.stoneCost,
+      inv: nextInv,
+      equipLv: nextEquipLv,
+      artifactExp: nextExp,
+      artifactLv: nextLv,
+      totalForged: (prev.totalForged || 0) + 1,
+      ...bonuses,
+    }));
+  };
+
+  const upgradeEquipment = (itemId: string) => {
+    const itemDef = ITEMS.find(x => x.id === itemId);
+    if (!itemDef) return;
+    const isEquipped = Object.values(S.equipped || {}).includes(itemId);
+    const inInv = S.inv.some(i => i.id === itemId && i.qty > 0);
+    if (!isEquipped && !inInv) return;
+
+    const curLv = S.equipLv[itemId] || 0;
+    if (curLv >= 10) {
+      addLog(`【${itemDef.name}】已淬炼至极境 +10。`, 'system');
+      return;
+    }
+
+    const matId = curLv < 5 ? 'stone_up' : 'stone_high';
+    const matQty = curLv < 5 ? 1 + Math.floor(curLv / 2) : 1 + Math.floor((curLv - 5) / 2);
+    const stoneCost = (curLv + 1) * (curLv < 5 ? 120 : 280);
+    const matName = ITEMS.find(x => x.id === matId)?.name || matId;
+
+    if (countItem(matId) < matQty) {
+      addLog(`淬炼材料不足！需要【${matName}】×${matQty}。`, 'danger');
+      return;
+    }
+    if (S.stones < stoneCost) {
+      addLog(`灵石不足！强化需要 ${stoneCost} 灵石。`, 'danger');
+      return;
+    }
+
+    const nextInv = S.inv
+      .map(i => (i.id === matId ? { ...i, qty: i.qty - matQty } : { ...i }))
+      .filter(i => i.qty > 0);
+    const nextEquipLv = { ...S.equipLv, [itemId]: curLv + 1 };
+    const bonuses = updateEquipmentBonuses(S.equipped, nextEquipLv);
+
+    const expAdded = 10 + curLv * 3;
+    let nextExp = (S.artifactExp || 0) + expAdded;
+    let nextLv = S.artifactLv || 1;
+    const req = nextLv * 60;
+    if (nextExp >= req && nextLv < 10) {
+      nextExp -= req;
+      nextLv++;
+      addLog(`[器道升华] 地火纯青，晋升炼器宗师 Lv.${nextLv}！`, 'success');
+    }
+
+    playSound('breakthrough', isMuted);
+    addLog(`✦ 炉火淬锋！【${itemDef.name}】强化成功，晋升至 +${curLv + 1}！炼器经验 +${expAdded}。`, 'success');
+    addFloat(`${itemDef.name} +${curLv + 1}`, '#38bdf8');
+
+    setS(prev => ({
+      ...prev,
+      stones: prev.stones - stoneCost,
+      inv: nextInv,
+      equipLv: nextEquipLv,
+      artifactExp: nextExp,
+      artifactLv: nextLv,
+      ...bonuses,
+    }));
+  };
+
+  const triggerEnchantment = (itemId: string, preferredMat?: 'enchant_stone' | 'enchant_crystal') => {
     playSound('click', isMuted);
+    const isEquipped = Object.values(S.equipped || {}).includes(itemId);
     const itemInInv = S.inv.find(i => i.id === itemId);
     const itemDef = ITEMS.find(x => x.id === itemId);
-    if (!itemInInv || !itemDef) return;
+    if ((!itemInInv && !isEquipped) || !itemDef) return;
 
-    let material = 'enchant_stone';
-    let count = countItem('enchant_stone');
-    if (count <= 0) {
+    let material: 'enchant_stone' | 'enchant_crystal' = preferredMat || 'enchant_stone';
+    let count = countItem(material);
+    if (!preferredMat && count <= 0) {
       material = 'enchant_crystal';
       count = countItem('enchant_crystal');
     }
 
     if (count <= 0) {
-      addLog('法鼎无附魔灵物！缺初级【附魔石】或高级【附魔水晶】。', 'danger');
+      const needName = preferredMat === 'enchant_crystal' ? '附魔水晶' : preferredMat === 'enchant_stone' ? '附魔石' : '附魔石/附魔水晶';
+      addLog(`法鼎无附魔灵物！缺少【${needName}】。`, 'danger');
       return;
     }
 
-    if (S.stones < 150) {
-      addLog('灵石匮乏，阵图启明需要 150 灵石。', 'danger');
+    const stoneCost = material === 'enchant_crystal' ? 400 : 150;
+    if (S.stones < stoneCost) {
+      addLog(`灵石匮乏，阵图启明需要 ${stoneCost} 灵石。`, 'danger');
       return;
     }
 
-    let nextInv = [...S.inv];
-    const targetIdx = nextInv.findIndex(i => i.id === material);
-    if (targetIdx !== -1) {
-      nextInv[targetIdx].qty--;
-      if (nextInv[targetIdx].qty <= 0) {
-        nextInv = nextInv.filter(i => i.id !== material);
-      }
-    }
+    const nextInv = S.inv
+      .map(i => (i.id === material ? { ...i, qty: i.qty - 1 } : { ...i }))
+      .filter(i => i.qty > 0);
 
     const types = ['攻击', '防御', '生命'];
     const chosenType = types[Math.floor(Math.random() * types.length)];
-    const rollMax = material === 'enchant_crystal' ? 24 : 12;
-    const bonus = Math.floor(Math.random() * rollMax) + 4;
+    const rollMin = material === 'enchant_crystal' ? 10 : 4;
+    const rollSpan = material === 'enchant_crystal' ? 25 : 12;
+    const bonus = Math.floor(Math.random() * rollSpan) + rollMin + Math.floor(((S.artifactLv || 1) - 1) * 1.5);
 
     const nextEnchants = { ...S.enchantSlots, [itemId]: { type: chosenType, bonus } };
-    addLog(`✦ 玄元仙火淬炼！装备【${itemDef.name}】附魔成功，获：[${chosenType} +${bonus}] 绝响。`, 'success');
+    const expAdded = material === 'enchant_crystal' ? 18 : 8;
+    let nextExp = (S.artifactExp || 0) + expAdded;
+    let nextLv = S.artifactLv || 1;
+    const req = nextLv * 60;
+    if (nextExp >= req && nextLv < 10) {
+      nextExp -= req;
+      nextLv++;
+      addLog(`[器道升华] 地火纯青，晋升炼器宗师 Lv.${nextLv}！`, 'success');
+    }
+
+    addLog(`✦ 玄元仙火淬炼！【${itemDef.name}】附魔成功，获：[${chosenType} +${bonus}] 铭纹！炼器经验 +${expAdded}。`, 'success');
+    addFloat(`铭纹：${chosenType}+${bonus}`, '#c084fc');
 
     setS(prev => ({
       ...prev,
-      stones: prev.stones - 150,
+      stones: prev.stones - stoneCost,
       inv: nextInv,
-      enchantSlots: nextEnchants
+      enchantSlots: nextEnchants,
+      artifactExp: nextExp,
+      artifactLv: nextLv,
     }));
   };
 
@@ -2331,9 +2500,10 @@ export default function App() {
   const cultProgressPct = rNext ? Math.min(100, (S.cult / rNext.cult) * 100) : 100;
   const canAttemptBreakthrough = Boolean(rNext && S.cult >= rNext.cult);
 
-  const categorizeItem = (item: Item): 'pill' | 'equip' | 'mat' | 'manual' | 'recipe' => {
+  const categorizeItem = (item: Item): 'pill' | 'equip' | 'mat' | 'manual' | 'recipe' | 'blueprint' => {
     if (['atk', 'def', 'hp', 'eff'].includes(item.effect)) return 'equip';
     if (item.effect === 'recipe') return 'recipe';
+    if (item.effect === 'blueprint') return 'blueprint';
     if (item.effect === 'hm' || item.id.includes('manual')) return 'manual';
     if (['mat', 'enchant', 'petFood'].includes(item.effect)) return 'mat';
     return 'pill';
@@ -2349,8 +2519,10 @@ export default function App() {
     if (['btBoost', 'trib'].includes(item.effect)) return { color: 'text-amber-400', label: '辟劫' };
     if (['dao', 'luck'].includes(item.effect)) return { color: 'text-pink-300', label: '道韵' };
     if (item.effect === 'petFood') return { color: 'text-pink-400', label: '灵宠' };
+    if (item.id.startsWith('ore_')) return { color: 'text-orange-300', label: '灵矿' };
     if (['mat', 'enchant'].includes(item.effect)) return { color: 'text-orange-400', label: '仙材' };
     if (item.effect === 'recipe') return { color: 'text-sky-300', label: '丹方' };
+    if (item.effect === 'blueprint') return { color: 'text-amber-300', label: '图谱' };
     if (item.effect === 'hm' || item.id.includes('manual')) return { color: 'text-violet-300', label: '心诀' };
     return { color: 'text-zinc-200', label: '杂物' };
   };
@@ -2653,13 +2825,18 @@ export default function App() {
               ]).map(({ slot, label, fallback }) => {
                 const eqId = S.equipped?.[slot];
                 const eqItem = eqId ? ITEMS.find(x => x.id === eqId) : null;
+                const eqLv = eqId ? (S.equipLv[eqId] || 0) : 0;
+                const ench = eqId ? S.enchantSlots[eqId] : null;
                 return (
                   <div key={slot} className="flex items-center justify-between gap-2 group">
                     <span className="text-zinc-500 shrink-0">{label}</span>
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span className={`truncate ${eqItem ? 'text-zinc-200' : 'text-zinc-600'}`}>
-                        {eqItem ? eqItem.name : fallback}
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className={`truncate ${eqItem ? 'text-zinc-200' : 'text-zinc-600'}`} title={ench ? `铭纹：${ench.type}+${ench.bonus}` : undefined}>
+                        {eqItem ? `${eqItem.name}${eqLv > 0 ? ` +${eqLv}` : ''}` : fallback}
                       </span>
+                      {ench && (
+                        <span className="text-[10px] text-purple-300/90 shrink-0">纹</span>
+                      )}
                       {eqItem && (
                         <button
                           onClick={() => unequipItem(slot)}
@@ -2712,12 +2889,13 @@ export default function App() {
         <main className={`${
           mobilePane === 'play' ? 'flex' : 'hidden'
         } lg:flex flex-1 flex-col min-w-0 min-h-0 bg-[#05050a]`}>
-          {/* Primary Tab Strip (7 equal cols on mobile so no horizontal scroll, flex on desktop) */}
-          <nav className="h-11 lg:h-12 shrink-0 border-b border-white/[0.06] bg-[#07070f] px-1.5 sm:px-4 lg:px-7 grid grid-cols-7 lg:flex items-center lg:gap-2">
+          {/* Primary Tab Strip (8 equal cols on mobile so no horizontal scroll, flex on desktop) */}
+          <nav className="h-11 lg:h-12 shrink-0 border-b border-white/[0.06] bg-[#07070f] px-1 sm:px-4 lg:px-7 grid grid-cols-8 lg:flex items-center lg:gap-1.5">
             {([
               { key: 'cultivate', label: '修炼' },
               { key: 'sect', label: '宗门' },
               { key: 'alchemy', label: '炼丹' },
+              { key: 'artifacts', label: '炼器' },
               { key: 'adventure', label: '秘境' },
               { key: 'dao', label: '悟道' },
               { key: 'companions', label: '仙友' },
@@ -2728,7 +2906,7 @@ export default function App() {
                 <button
                   key={tab.key}
                   onClick={() => { playSound('click', isMuted); setActiveTab(tab.key); }}
-                  className={`relative h-11 lg:h-12 px-1 lg:px-4 text-xs sm:text-[13px] lg:text-sm font-medium tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center lg:justify-start ${
+                  className={`relative h-11 lg:h-12 px-0.5 lg:px-3.5 text-[11px] sm:text-[13px] lg:text-sm font-medium tracking-wider transition-colors whitespace-nowrap shrink-0 cursor-pointer flex items-center justify-center lg:justify-start ${
                     isActive ? 'text-zinc-100' : 'text-zinc-500 hover:text-zinc-300'
                   }`}
                 >
@@ -3450,6 +3628,307 @@ export default function App() {
               );
             })()}
 
+            {/* 3.5 ARTIFACTS VIEW (炼器坊) */}
+            {activeTab === 'artifacts' && (() => {
+              const artifactLv = S.artifactLv || 1;
+              const artifactExp = S.artifactExp || 0;
+              const ownedBps = S.blueprints || [];
+              const totalForgePages = Math.ceil(ARTIFACT_BLUEPRINTS.length / 4);
+              const safeForgePage = Math.min(artifactPage, Math.max(0, totalForgePages - 1));
+              const oreIds = ['ore_cold_iron', 'stone_up', 'ore_star_silver', 'ore_flame_gold', 'stone_high', 'ore_void_jade'];
+
+              const equippedIds = Object.values(S.equipped || {}).filter((id): id is string => Boolean(id));
+              const invEquipIds = S.inv
+                .map(i => i.id)
+                .filter(id => {
+                  if (equippedIds.includes(id)) return false;
+                  const def = ITEMS.find(x => x.id === id);
+                  return Boolean(def && ['atk', 'def', 'hp', 'eff'].includes(def.effect));
+                });
+              const gearEntries = [
+                ...equippedIds.map(id => ({ id, equipped: true })),
+                ...invEquipIds.map(id => ({ id, equipped: false })),
+              ];
+
+              const enchantStoneCount = countItem('enchant_stone');
+              const enchantCrystalCount = countItem('enchant_crystal');
+
+              return (
+                <div className="max-w-5xl w-full mx-auto space-y-3 lg:space-y-4">
+                  {/* Header Card */}
+                  <div className="p-3.5 lg:p-5 border border-white/[0.07] rounded-2xl bg-[#0a0a14] space-y-3">
+                    <div className="flex flex-wrap justify-between items-center gap-2.5">
+                      <div>
+                        <h4 className="text-sm font-bold text-amber-300 tracking-wider flex items-center gap-2">
+                          <Hammer size={15} className="text-amber-400" />
+                          <span>离火炼器坊 · Lv.{artifactLv}</span>
+                        </h4>
+                        <p className="text-xs text-zinc-400 font-sans mt-0.5 lg:mt-1 tabular-nums">
+                          经验 {artifactExp}/{artifactLv * 60} · 图谱 {ownedBps.length}/{ARTIFACT_BLUEPRINTS.length} · 已铸 {S.totalForged || 0} 件 · 灵石 {S.stones}
+                        </p>
+                      </div>
+                      <div className="inline-flex p-1 rounded-xl bg-white/[0.04] border border-white/[0.06] font-sans">
+                        <button
+                          type="button"
+                          onClick={() => { playSound('click', isMuted); setArtifactSubTab('forge'); }}
+                          className={`h-7 lg:h-8 px-3 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
+                            artifactSubTab === 'forge' ? 'bg-amber-500/20 text-amber-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <Hammer size={12} />
+                          <span>图谱铸造</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { playSound('click', isMuted); setArtifactSubTab('enchant'); }}
+                          className={`h-7 lg:h-8 px-3 lg:px-3.5 rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 ${
+                            artifactSubTab === 'enchant' ? 'bg-purple-500/20 text-purple-200 font-medium' : 'text-zinc-400 hover:text-zinc-200'
+                          }`}
+                        >
+                          <Sparkles size={12} />
+                          <span>淬炼附魔</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Material Strip */}
+                    {artifactSubTab === 'forge' ? (
+                      <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-2 border-t border-white/[0.05] font-sans">
+                        {oreIds.map(id => {
+                          const def = ITEMS.find(x => x.id === id);
+                          const qty = countItem(id);
+                          return (
+                            <div key={id} className="px-2 py-1.5 rounded-lg bg-white/[0.025] border border-white/[0.05] flex items-center justify-between gap-1 text-[11px]">
+                              <span className={`truncate ${qty > 0 ? 'text-orange-200' : 'text-zinc-500'}`}>{def?.name || id}</span>
+                              <span className={`tabular-nums shrink-0 ${qty > 0 ? 'text-amber-300 font-medium' : 'text-zinc-600'}`}>{qty}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 pt-2 border-t border-white/[0.05] font-sans">
+                        {[
+                          { id: 'stone_up', label: '玄铁精粹' },
+                          { id: 'stone_high', label: '天外陨铁' },
+                          { id: 'enchant_stone', label: '附魔石' },
+                          { id: 'enchant_crystal', label: '附魔水晶' },
+                        ].map(m => {
+                          const qty = countItem(m.id);
+                          return (
+                            <div key={m.id} className="px-2.5 py-1.5 rounded-lg bg-white/[0.025] border border-white/[0.05] flex items-center justify-between text-[11px]">
+                              <span className={qty > 0 ? 'text-zinc-300' : 'text-zinc-500'}>{m.label}</span>
+                              <span className={`tabular-nums font-medium ${qty > 0 ? 'text-purple-300' : 'text-zinc-600'}`}>{qty}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* FORGE SUB-TAB */}
+                  {artifactSubTab === 'forge' && (
+                    <>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 lg:gap-3.5">
+                        {ARTIFACT_BLUEPRINTS.map((bp, bpIdx) => {
+                          const inPage = bpIdx >= safeForgePage * 4 && bpIdx < (safeForgePage + 1) * 4;
+                          const learned = ownedBps.includes(bp.id);
+                          const lvOk = artifactLv >= bp.minLevel;
+                          const resultItem = ITEMS.find(x => x.id === bp.result);
+                          const hasAllMats = bp.materials.every(m => countItem(m.id) >= m.qty);
+                          const canForge = learned && lvOk && hasAllMats && S.stones >= bp.stoneCost;
+                          const isWeapon = bp.slot === 'weapon';
+
+                          return (
+                            <div
+                              key={bp.id}
+                              className={`${inPage ? 'flex' : 'hidden lg:flex'} p-3 lg:p-4 border rounded-2xl bg-[#0a0a14] flex-col justify-between gap-2.5 ${
+                                learned ? 'border-white/[0.07]' : 'border-dashed border-white/[0.05] opacity-55'
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    {isWeapon ? <Sword size={13} className="text-rose-400 shrink-0" /> : <Shield size={13} className="text-teal-400 shrink-0" />}
+                                    <span className="text-[13px] lg:text-sm font-bold text-zinc-100 truncate">
+                                      {resultItem?.name || bp.name}
+                                    </span>
+                                    <span className="text-[11px] text-zinc-500 font-sans shrink-0">
+                                      · {isWeapon ? '武器' : '护甲'}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] lg:text-xs text-amber-300/90 font-sans mt-1">
+                                    {resultItem?.desc} · 需炼器 Lv.{bp.minLevel}
+                                  </p>
+                                </div>
+                                {learned ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => craftArtifact(bp)}
+                                    className={`h-8 lg:h-9 px-3 lg:px-3.5 rounded-xl text-xs lg:text-[13px] border font-sans transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                      canForge
+                                        ? 'border-amber-400/50 text-amber-200 bg-amber-500/15 hover:bg-amber-500/25'
+                                        : 'border-white/[0.06] text-zinc-500 hover:border-white/[0.12]'
+                                    }`}
+                                  >
+                                    {!lvOk ? `需Lv.${bp.minLevel}` : '铸造'}
+                                  </button>
+                                ) : (
+                                  <span className="text-xs text-zinc-600 font-sans shrink-0 flex items-center gap-1">
+                                    <Lock size={11} />
+                                    <span>未解锁</span>
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-2 border-t border-white/[0.05] text-[11px] font-sans">
+                                {bp.materials.map(m => {
+                                  const mDef = ITEMS.find(x => x.id === m.id);
+                                  const owned = countItem(m.id);
+                                  const ok = owned >= m.qty;
+                                  return (
+                                    <span key={m.id} className={`tabular-nums ${ok ? 'text-emerald-300/90' : 'text-zinc-500'}`}>
+                                      {mDef?.name || m.id} {owned}/{m.qty}
+                                    </span>
+                                  );
+                                })}
+                                <span className={`tabular-nums ml-auto ${S.stones >= bp.stoneCost ? 'text-amber-300/90' : 'text-rose-400/80'}`}>
+                                  {bp.stoneCost} 灵石
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {totalForgePages > 1 && (
+                        <div className="lg:hidden flex items-center justify-between pt-1 font-sans text-xs">
+                          <button
+                            type="button"
+                            disabled={safeForgePage === 0}
+                            onClick={() => setArtifactPage(p => Math.max(0, p - 1))}
+                            className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                          >
+                            <ChevronLeft size={14} />
+                            <span>上一页</span>
+                          </button>
+                          <span className="text-zinc-500 tabular-nums">{safeForgePage + 1} / {totalForgePages}</span>
+                          <button
+                            type="button"
+                            disabled={safeForgePage >= totalForgePages - 1}
+                            onClick={() => setArtifactPage(p => Math.min(totalForgePages - 1, p + 1))}
+                            className="h-8 px-3 rounded-lg border border-white/[0.08] bg-white/[0.02] text-zinc-300 disabled:opacity-35 cursor-pointer flex items-center gap-1"
+                          >
+                            <span>下一页</span>
+                            <ChevronRight size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {/* ENCHANT & ENHANCE SUB-TAB */}
+                  {artifactSubTab === 'enchant' && (
+                    <div className="space-y-2.5 lg:space-y-3 overflow-y-auto max-h-[60vh] lg:max-h-none pr-0.5">
+                      {gearEntries.length === 0 ? (
+                        <div className="p-8 border border-dashed border-white/[0.08] rounded-2xl bg-[#0a0a14] text-center space-y-1.5">
+                          <p className="text-sm text-zinc-400">暂无可淬炼的武器或护甲</p>
+                          <p className="text-xs text-zinc-600 font-sans">可前往【图谱铸造】锻造兵甲，或在万宝坊市、秘境中获取装备。</p>
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 lg:gap-3.5">
+                          {gearEntries.map(({ id, equipped }) => {
+                            const itemDef = ITEMS.find(x => x.id === id);
+                            if (!itemDef) return null;
+                            const lv = S.equipLv[id] || 0;
+                            const ench = S.enchantSlots[id];
+                            const statMult = itemDef.effect === 'eff' ? 1 + lv * 0.2 : 1 + lv * 0.3;
+                            const scaledVal = itemDef.effect === 'eff'
+                              ? `+${Math.round(itemDef.val * statMult * 100)}%`
+                              : `+${Math.floor(itemDef.val * statMult)}`;
+                            const statLabel = itemDef.effect === 'atk' ? '攻击' : itemDef.effect === 'def' ? '防御' : itemDef.effect === 'hp' ? '生命' : '修炼';
+                            const meta = getItemDisplayMeta(itemDef);
+
+                            const upMatId = lv < 5 ? 'stone_up' : 'stone_high';
+                            const upMatName = lv < 5 ? '玄铁' : '陨铁';
+                            const upMatQty = lv < 5 ? 1 + Math.floor(lv / 2) : 1 + Math.floor((lv - 5) / 2);
+                            const upStoneCost = (lv + 1) * (lv < 5 ? 120 : 280);
+                            const canUpgrade = lv < 10 && countItem(upMatId) >= upMatQty && S.stones >= upStoneCost;
+
+                            const canStoneEnch = enchantStoneCount > 0 && S.stones >= 150;
+                            const canCrystalEnch = enchantCrystalCount > 0 && S.stones >= 400;
+
+                            return (
+                              <div key={id} className="p-3.5 lg:p-4 border border-white/[0.07] rounded-2xl bg-[#0a0a14] flex flex-col gap-3">
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                      <span className={`text-[13px] lg:text-sm font-bold ${meta.color}`}>{itemDef.name}</span>
+                                      {lv > 0 && <span className="text-xs text-sky-300 font-sans tabular-nums">+{lv}</span>}
+                                      <span className={`text-[11px] font-sans ${equipped ? 'text-amber-300' : 'text-zinc-500'}`}>
+                                        · {equipped ? '已装备' : '储物袋'}
+                                      </span>
+                                    </div>
+                                    <div className="text-xs text-zinc-400 font-sans mt-1 flex items-center gap-2 flex-wrap tabular-nums">
+                                      <span>{statLabel} {scaledVal}</span>
+                                      {ench && (
+                                        <span className="text-purple-300">· 铭纹 [{ench.type} +{ench.bonus}]</span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-3 gap-1.5 font-sans">
+                                  <button
+                                    type="button"
+                                    onClick={() => upgradeEquipment(id)}
+                                    disabled={lv >= 10}
+                                    className={`h-8 px-2 rounded-lg text-[11px] border transition-colors whitespace-nowrap cursor-pointer tabular-nums ${
+                                      lv >= 10
+                                        ? 'border-white/[0.05] text-zinc-600 cursor-not-allowed'
+                                        : canUpgrade
+                                          ? 'border-sky-400/45 text-sky-200 bg-sky-500/10 hover:bg-sky-500/20'
+                                          : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
+                                    }`}
+                                    title={lv >= 10 ? '已达最高强化等级' : `消耗${upMatName}×${upMatQty} + ${upStoneCost}灵石`}
+                                  >
+                                    {lv >= 10 ? '已满阶' : `强化(${upMatName}${upMatQty})`}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => triggerEnchantment(id, 'enchant_stone')}
+                                    className={`h-8 px-2 rounded-lg text-[11px] border transition-colors whitespace-nowrap cursor-pointer ${
+                                      canStoneEnch
+                                        ? 'border-purple-400/40 text-purple-200 bg-purple-500/10 hover:bg-purple-500/20'
+                                        : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
+                                    }`}
+                                    title="消耗附魔石×1 + 150灵石（随机 +4~15）"
+                                  >
+                                    附魔石(150)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => triggerEnchantment(id, 'enchant_crystal')}
+                                    className={`h-8 px-2 rounded-lg text-[11px] border transition-colors whitespace-nowrap cursor-pointer ${
+                                      canCrystalEnch
+                                        ? 'border-amber-400/45 text-amber-200 bg-amber-500/10 hover:bg-amber-500/20'
+                                        : 'border-white/[0.07] text-zinc-500 hover:border-white/[0.15]'
+                                    }`}
+                                    title="消耗附魔水晶×1 + 400灵石（随机 +10~34）"
+                                  >
+                                    水晶(400)
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* 4. ADVENTURE VIEW */}
             {activeTab === 'adventure' && (
               <div className="max-w-5xl w-full mx-auto space-y-3.5 lg:space-y-5">
@@ -3685,6 +4164,8 @@ export default function App() {
                         if (ach.id === 'sect_rank' && S.sectRank >= 2) done = true;
                         if (ach.id === 'alchemy_10' && S.totalAlchemy >= 10) done = true;
                         if (ach.id === 'alchemy_50' && S.totalAlchemy >= 50) done = true;
+                        if (ach.id === 'artifact_5' && (S.totalForged || 0) >= 5) done = true;
+                        if (ach.id === 'artifact_20' && (S.totalForged || 0) >= 20) done = true;
                         if (ach.id === 'zone_master' && S.zonesCleared >= 4) done = true;
                         if (ach.id === 'explorer' && S.zonesCleared >= 1) done = true;
                         if (ach.id === 'dao_init' && S.daoComprehend >= 3) done = true;
@@ -4286,6 +4767,7 @@ export default function App() {
                   { key: 'mat', label: '材料' },
                   { key: 'manual', label: '心法' },
                   { key: 'recipe', label: '丹方' },
+                  { key: 'blueprint', label: '图谱' },
                 ] as const).map(f => (
                   <button
                     key={f.key}
@@ -4335,7 +4817,7 @@ export default function App() {
                                 : 'border-purple-400/30 text-[#d6c8ff] hover:bg-purple-500/10'
                             }`}
                           >
-                            {isEquip ? '装备' : d.effect === 'recipe' ? '研习' : '使用'}
+                            {isEquip ? '装备' : (d.effect === 'recipe' || d.effect === 'blueprint') ? '研习' : '使用'}
                           </button>
                           <button
                             onClick={() => sellInventoryItem(item.id, false)}
@@ -4388,6 +4870,7 @@ export default function App() {
                   { key: 'mat', label: '材料' },
                   { key: 'manual', label: '心法' },
                   { key: 'recipe', label: '丹方' },
+                  { key: 'blueprint', label: '图谱' },
                 ] as const).map(f => (
                   <button
                     key={f.key}
@@ -4407,6 +4890,7 @@ export default function App() {
                   const meta = getItemDisplayMeta(item);
                   const finalPrice = Math.floor(item.price * (S.activeCompanion === 'ziling' ? 0.9 : 1.0));
                   const recipeLearned = Boolean(item.recipeId && S.recipes.includes(item.recipeId));
+                  const blueprintLearned = Boolean(item.blueprintId && (S.blueprints || []).includes(item.blueprintId));
 
                   return (
                     <div key={item.id} className="p-3.5 border border-white/[0.07] bg-white/[0.02] rounded-xl flex justify-between items-center gap-2.5">
@@ -4415,7 +4899,7 @@ export default function App() {
                           <span className="text-[11px] text-zinc-500">{meta.label}</span>
                           <span className="text-zinc-700">·</span>
                           <span className="truncate">{item.name}</span>
-                          {recipeLearned && <span className="text-[11px] text-emerald-400 shrink-0">· 已掌握</span>}
+                          {(recipeLearned || blueprintLearned) && <span className="text-[11px] text-emerald-400 shrink-0">· 已掌握</span>}
                         </div>
                         <p className="text-xs text-zinc-500 mt-1 truncate">{item.desc}</p>
                       </div>
@@ -4656,6 +5140,7 @@ export default function App() {
 
                   const actualItem = ITEMS.find(x => x.id === item.id);
                   const meta = actualItem ? getItemDisplayMeta(actualItem) : { color: 'text-zinc-200', label: '仙材' };
+                  const blueprintLearned = Boolean(actualItem?.blueprintId && (S.blueprints || []).includes(actualItem.blueprintId));
 
                   return (
                     <div key={item.id} className={`p-3.5 border border-white/[0.07] bg-white/[0.02] rounded-xl flex justify-between items-center gap-2.5 ${rankLocked ? 'opacity-60' : ''}`}>
@@ -4664,6 +5149,7 @@ export default function App() {
                           <span className="text-[11px] text-zinc-500">{meta.label}</span>
                           <span className="text-zinc-700">·</span>
                           <span className="truncate">{item.name} ×{item.quantity}</span>
+                          {blueprintLearned && <span className="text-[11px] text-emerald-400 shrink-0">· 已掌握</span>}
                           {minRank > 0 && (
                             <span className="text-[11px] text-amber-400/80 shrink-0">· 需{rankLabel.slice(-2)}</span>
                           )}
