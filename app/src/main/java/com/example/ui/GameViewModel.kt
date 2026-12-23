@@ -126,11 +126,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun commit(updater: (GameState) -> GameState) {
+        var committed: GameState? = null
         _ui.update { st ->
             val next = updater(st.game)
-            repo.saveState(next)
+            committed = next
             st.copy(game = next)
         }
+        committed?.let { repo.saveState(it) }
     }
 
     internal fun addItemToInv(inv: List<InvEntry>, id: String, qty: Int): List<InvEntry> {
@@ -687,6 +689,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val mhp = StatsCalc.calcMaxHp(s); val msp = StatsCalc.calcMaxSp(s)
         val healMult = if (s.activeCompanion == "yaoyi") 1.15 else 1.0
         sound.play("loot", _ui.value.isMuted)
+        var pendingLog: Pair<String, String>? = null
         commit { p ->
             when (def.effect) {
                 "atk", "def", "hp", "eff" -> {
@@ -697,10 +700,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         else -> p.equipped.copy(ring = id)
                     }
                     val (ea, ed, ehEf) = StatsCalc.computeEquipBonuses(eq, p.equipLv)
-                    addLog(tr(lang, "装备【${def.name}】！", "Equipped ${I18n.itemName(lang, id, def.name)}!"), "success")
+                    pendingLog = tr(lang, "装备【${def.name}】！", "Equipped ${I18n.itemName(lang, id, def.name)}!") to "success"
                     p.copy(equipped = eq, eqAtk = ea, eqDef = ed, eqHp = ehEf.first, eqEff = ehEf.second)
                 }
-                "cult" -> { addLog(tr(lang, "服下【${def.name}】，修为 +${def.valAmount.toLong()}。", "Cult +${def.valAmount.toLong()}"), "dao"); p.copy(cult = p.cult + def.valAmount.toLong(), inv = removeItemFromInv(p.inv, id, 1)) }
+                "cult" -> {
+                    pendingLog = tr(lang, "服下【${def.name}】，修为 +${def.valAmount.toLong()}。", "Cult +${def.valAmount.toLong()}") to "dao"
+                    p.copy(cult = p.cult + def.valAmount.toLong(), inv = removeItemFromInv(p.inv, id, 1))
+                }
                 "heal" -> p.copy(hp = min(mhp, p.hp + (def.valAmount * healMult).toInt()), inv = removeItemFromInv(p.inv, id, 1))
                 "fullHeal" -> p.copy(hp = mhp, sp = msp, inv = removeItemFromInv(p.inv, id, 1))
                 "spHeal", "spBoost" -> p.copy(sp = min(msp, p.sp + (def.valAmount * healMult).toInt()), inv = removeItemFromInv(p.inv, id, 1))
@@ -710,23 +716,24 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 "luck" -> p.copy(luck = p.luck + def.valAmount.toInt(), inv = removeItemFromInv(p.inv, id, 1))
                 "dao" -> p.copy(daoComprehend = p.daoComprehend + def.valAmount.toInt(), inv = removeItemFromInv(p.inv, id, 1))
                 "recipe" -> if (def.recipeId != null && def.recipeId !in p.recipes) {
-                    addLog(tr(lang, "习得丹方【${def.name}】！", "Learned recipe!"), "success")
+                    pendingLog = tr(lang, "习得丹方【${def.name}】！", "Learned recipe!") to "success"
                     p.copy(recipes = p.recipes + def.recipeId, inv = removeItemFromInv(p.inv, id, 1))
                 } else p
                 "blueprint" -> if (def.blueprintId != null && def.blueprintId !in p.blueprints) {
-                    addLog(tr(lang, "习得图谱【${def.name}】！", "Learned blueprint!"), "success")
+                    pendingLog = tr(lang, "习得图谱【${def.name}】！", "Learned blueprint!") to "success"
                     p.copy(blueprints = p.blueprints + def.blueprintId, inv = removeItemFromInv(p.inv, id, 1))
                 } else p
                 "hm" -> {
                     val hm = GameData.HEART_METHODS.find { it.id == id }
                     if (hm != null && p.heartMethods.none { it.id == id }) {
-                        addLog(tr(lang, "修习心法【${hm.name}】！", "Learned ${hm.name}!"), "dao")
+                        pendingLog = tr(lang, "修习心法【${hm.name}】！", "Learned ${hm.name}!") to "dao"
                         p.copy(heartMethods = p.heartMethods + hm, inv = removeItemFromInv(p.inv, id, 1))
                     } else p
                 }
                 else -> p
             }
         }
+        pendingLog?.let { (msg, type) -> addLog(msg, type) }
     }
 
     fun sellItem(id: String, qty: Int = 1) {
