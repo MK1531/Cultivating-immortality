@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeftRight, Copy, Check, X } from 'lucide-react';
+import { ArrowLeftRight, Copy, Check, Download, X } from 'lucide-react';
 import { Lang, tr } from '../i18n';
 
 interface BackupModalProps {
@@ -9,8 +9,12 @@ interface BackupModalProps {
   importCode: string;
   backupCopied: boolean;
   backupMsg?: { text: string; ok: boolean } | null;
+  lastBackupAt?: number;
+  lastBackupTurn?: number;
+  currentTurn?: number;
   onImportCodeChange: (val: string) => void;
   onCopy: () => void;
+  onDownload?: () => void;
   onImport: () => void;
   onClose: () => void;
 }
@@ -21,11 +25,17 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   importCode,
   backupCopied,
   backupMsg,
+  lastBackupAt,
+  lastBackupTurn,
+  currentTurn,
   onImportCodeChange,
   onCopy,
+  onDownload,
   onImport,
   onClose,
 }) => {
+  const turnsSinceBackup = Math.max(0, (currentTurn || 1) - (lastBackupTurn || 0));
+  const backupDateStr = lastBackupAt ? new Date(lastBackupAt).toLocaleString() : null;
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -59,18 +69,46 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         </div>
 
         <div className="p-5 space-y-4 font-sans">
+          <div className={`px-3 py-2 rounded-xl border text-[11px] flex items-center justify-between gap-2 ${
+            !backupDateStr || turnsSinceBackup >= 25
+              ? 'bg-[#f8efe0] border-[#caa874] text-[#7f5b1d]'
+              : 'bg-[#ebf3ee] border-[#b8cfc2] text-[#24614f]'
+          }`}>
+            <span>
+              {backupDateStr
+                ? tr(lang, `上次备份：${backupDateStr}`, `Last backup: ${backupDateStr}`)
+                : tr(lang, '尚未导出现有存档，建议及时留存备份码。', 'No backup exported yet — save a backup code to stay safe.')}
+            </span>
+            <span className="tabular-nums shrink-0 font-semibold">
+              {tr(lang, `距今 ${turnsSinceBackup} 回合`, `${turnsSinceBackup}t ago`)}
+            </span>
+          </div>
+
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[#3d362c]">
                 {tr(lang, '当前存档码', 'Current Save Code')}
               </span>
-              <button
-                onClick={onCopy}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#e2ede6] hover:bg-[#2e6f5e] text-[#2e6f5e] hover:text-[#faf6ee] border border-[#b8cfc2] text-xs font-semibold transition cursor-pointer"
-              >
-                {backupCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                {backupCopied ? tr(lang, '已复制', 'Copied') : tr(lang, '复制', 'Copy')}
-              </button>
+              <div className="flex items-center gap-1.5">
+                {onDownload && (
+                  <button
+                    type="button"
+                    onClick={onDownload}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#efe7d8] hover:bg-[#e5d9c4] text-[#574d3f] border border-[#c7b79c] text-xs font-semibold transition cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" />
+                    {tr(lang, '下载备份', 'Download')}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onCopy}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#e2ede6] hover:bg-[#2e6f5e] text-[#2e6f5e] hover:text-[#faf6ee] border border-[#b8cfc2] text-xs font-semibold transition cursor-pointer"
+                >
+                  {backupCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                  {backupCopied ? tr(lang, '已复制', 'Copied') : tr(lang, '复制', 'Copy')}
+                </button>
+              </div>
             </div>
             <textarea
               readOnly

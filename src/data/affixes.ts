@@ -29,6 +29,30 @@ export const AFFIX_POOL: AffixMeta[] = [
   { type: 'luck', nameZh: '天道气运', nameEn: 'Luck', unit: '', minBase: 1, maxBase: 4 },
 ];
 
+export type ReforgeTier = 'standard' | 'star';
+
+export const REFORGE_BASE_STONE_COST: Record<ReforgeTier, number> = {
+  standard: 80,
+  star: 160,
+};
+
+export const REFORGE_ORE_COST: Record<ReforgeTier, number> = {
+  standard: 0,
+  star: 1,
+};
+
+export const REFORGE_LOCK_STONE_COST = 60;
+
+export const AFFIX_ODDS: Record<ReforgeTier, Record<AffixRarity, number>> = {
+  standard: { common: 0.35, rare: 0.37, epic: 0.20, mythic: 0.08 },
+  star: { common: 0.0, rare: 0.42, epic: 0.38, mythic: 0.20 },
+};
+
+export const getReforgeCost = (tier: ReforgeTier, lockedCount: number) => ({
+  stones: REFORGE_BASE_STONE_COST[tier] + Math.max(0, lockedCount) * REFORGE_LOCK_STONE_COST,
+  ore: REFORGE_ORE_COST[tier],
+});
+
 const RARITY_MULT: Record<AffixRarity, number> = {
   common: 1,
   rare: 1.45,
@@ -36,20 +60,51 @@ const RARITY_MULT: Record<AffixRarity, number> = {
   mythic: 2.75,
 };
 
-export const rollItemAffixes = (count = 2): ItemAffix[] => {
-  const pool = [...AFFIX_POOL];
-  const result: ItemAffix[] = [];
-  for (let i = 0; i < count && pool.length > 0; i++) {
-    const idx = Math.floor(Math.random() * pool.length);
-    const meta = pool.splice(idx, 1)[0];
-    const r = Math.random();
-    const rarity: AffixRarity = r < 0.08 ? 'mythic' : r < 0.28 ? 'epic' : r < 0.65 ? 'rare' : 'common';
-    const base = meta.minBase + Math.random() * (meta.maxBase - meta.minBase);
-    const val = Math.max(1, Math.round(base * RARITY_MULT[rarity]));
-    result.push({ type: meta.type, value: val, rarity });
-  }
-  return result;
+const pickRarity = (tier: ReforgeTier, r: number): AffixRarity => {
+  const odds = AFFIX_ODDS[tier];
+  if (r < odds.mythic) return 'mythic';
+  if (r < odds.mythic + odds.epic) return 'epic';
+  if (r < odds.mythic + odds.epic + odds.rare) return 'rare';
+  return 'common';
 };
+
+export const rerollItemAffixes = (
+  existing: ItemAffix[] = [],
+  lockedIndices: number[] = [],
+  tier: ReforgeTier = 'standard',
+  count = 2,
+  rng: () => number = Math.random
+): ItemAffix[] => {
+  const lockedSet = new Set(lockedIndices.filter(i => i >= 0 && i < count && existing[i]));
+  const usedTypes = new Set<AffixType>();
+  const result: (ItemAffix | null)[] = Array(count).fill(null);
+
+  lockedSet.forEach(i => {
+    const keep = existing[i];
+    if (keep) {
+      result[i] = { ...keep };
+      usedTypes.add(keep.type);
+    }
+  });
+
+  const availablePool = AFFIX_POOL.filter(meta => !usedTypes.has(meta.type));
+  for (let i = 0; i < count; i++) {
+    if (result[i]) continue;
+    const pool = availablePool.length > 0 ? availablePool : [...AFFIX_POOL];
+    const idx = Math.floor(rng() * pool.length);
+    const meta = pool[idx];
+    if (availablePool.length > 0) availablePool.splice(idx, 1);
+    const rarity = pickRarity(tier, rng());
+    const base = meta.minBase + rng() * (meta.maxBase - meta.minBase);
+    const val = Math.max(1, Math.round(base * RARITY_MULT[rarity]));
+    result[i] = { type: meta.type, value: val, rarity };
+  }
+
+  return result.filter((a): a is ItemAffix => a !== null);
+};
+
+export const rollItemAffixes = (count = 2, tier: ReforgeTier = 'standard', rng: () => number = Math.random): ItemAffix[] =>
+  rerollItemAffixes([], [], tier, count, rng);
 
 export const formatAffix = (affix: ItemAffix, lang: Lang): string => {
   const meta = AFFIX_POOL.find(a => a.type === affix.type);
@@ -76,4 +131,11 @@ export const affixRarityColor = (rarity: AffixRarity): string => {
   if (rarity === 'epic') return 'text-[#8f5d1a]';
   if (rarity === 'rare') return 'text-[#2e6f5e]';
   return 'text-[#5b5347]';
+};
+
+export const affixRarityBadgeClass = (rarity: AffixRarity): string => {
+  if (rarity === 'mythic') return 'border-[#a63a2a]/40 bg-[#a63a2a]/10 text-[#962d1e]';
+  if (rarity === 'epic') return 'border-[#8f6b2e]/40 bg-[#8f6b2e]/12 text-[#765319]';
+  if (rarity === 'rare') return 'border-[#2e6f5e]/40 bg-[#2e6f5e]/10 text-[#225849]';
+  return 'border-[#cfc0a7] bg-[#ebe2d2] text-[#574d3f]';
 };

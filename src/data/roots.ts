@@ -214,21 +214,35 @@ export const getRootMeta = (root?: SpiritualRootState | null): SpiritualRootMeta
   return SPIRITUAL_ROOTS.find(r => r.id === root.id) || SPIRITUAL_ROOTS[0];
 };
 
-export const rollSpiritualRoot = (reincarnations = 0): SpiritualRootState => {
-  // Slightly better odds on higher reincarnations
-  const luckShift = Math.min(0.18, reincarnations * 0.03);
-  const r = Math.random();
+export const ROOT_REROLL_KARMA_COST = 2;
+
+export const getRootTierOdds = (reincarnations = 0): Record<RootTier, number> => {
+  const luckShift = Math.min(0.18, Math.max(0, reincarnations) * 0.03);
+  const mythic = Math.min(1, 0.05 + luckShift * 0.45);
+  const epicEnd = Math.min(1, 0.26 + luckShift * 0.8);
+  const rareEnd = Math.min(1, 0.68 + luckShift * 0.5);
+  return {
+    mythic,
+    epic: Math.max(0, epicEnd - mythic),
+    rare: Math.max(0, rareEnd - epicEnd),
+    common: Math.max(0, 1 - rareEnd),
+  };
+};
+
+export const rollSpiritualRoot = (reincarnations = 0, rng: () => number = Math.random): SpiritualRootState => {
+  const odds = getRootTierOdds(reincarnations);
+  const r = rng();
   let pool: SpiritualRootMeta[];
-  if (r < 0.05 + luckShift * 0.45) {
+  if (r < odds.mythic) {
     pool = SPIRITUAL_ROOTS.filter(x => x.tier === 'mythic');
-  } else if (r < 0.26 + luckShift * 0.8) {
+  } else if (r < odds.mythic + odds.epic) {
     pool = SPIRITUAL_ROOTS.filter(x => x.tier === 'epic');
-  } else if (r < 0.68 + luckShift * 0.5) {
+  } else if (r < odds.mythic + odds.epic + odds.rare) {
     pool = SPIRITUAL_ROOTS.filter(x => x.tier === 'rare');
   } else {
     pool = SPIRITUAL_ROOTS.filter(x => x.tier === 'common');
   }
-  const chosen = pool[Math.floor(Math.random() * pool.length)] || SPIRITUAL_ROOTS[0];
+  const chosen = pool[Math.floor(rng() * pool.length)] || SPIRITUAL_ROOTS[0];
   return { id: chosen.id, tier: chosen.tier };
 };
 
@@ -243,4 +257,11 @@ export const rootTierLabel = (lang: Lang, tier: RootTier): string => {
   if (tier === 'epic') return '天灵极品';
   if (tier === 'rare') return '双灵上品';
   return '杂灵凡品';
+};
+
+export const rootTierBadgeClass = (tier: RootTier): string => {
+  if (tier === 'mythic') return 'border-[#a63a2a]/45 bg-[#a63a2a]/12 text-[#8e281a]';
+  if (tier === 'epic') return 'border-[#8f6b2e]/45 bg-[#8f6b2e]/14 text-[#6e4f19]';
+  if (tier === 'rare') return 'border-[#2e6f5e]/45 bg-[#2e6f5e]/12 text-[#215446]';
+  return 'border-[#cfc0a7] bg-[#e9dfd0] text-[#574d3f]';
 };

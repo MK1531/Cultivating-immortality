@@ -4,7 +4,7 @@ import { Sparkles, Search, X, Trash2 } from 'lucide-react';
 import { GameState, ITEMS, Item } from '../types';
 import { Lang, tr, itemName, itemDesc } from '../i18n';
 import { categorizeItem, getItemDisplayMeta } from '../utils/format';
-import { formatAffix, affixRarityColor } from '../data/affixes';
+import { formatAffix, affixRarityLabel, affixRarityBadgeClass } from '../data/affixes';
 import { isGearWeakerThanEquipped } from '../game/stats';
 
 export type ItemFilterKey = 'all' | 'pill' | 'equip' | 'mat' | 'manual' | 'recipe' | 'blueprint';
@@ -165,17 +165,31 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                 <div key={slot} className="p-3 border border-[#d6c9b3] bg-[#fbf8f1] rounded-xl flex flex-col justify-between">
                   <span className="text-xs text-[#6e6252]">{slotNames[slot]}</span>
                   {eqItem ? (
-                    <div className="flex items-center justify-between gap-1.5 mt-1">
-                      <span className="text-xs text-[#8f6b2e] font-semibold truncate">
-                        {itemName(lang, eqItem.id, eqItem.name)}
-                        {lv > 0 ? ` +${lv}` : ''}
-                      </span>
-                      <button
-                        onClick={() => onUnequip(slot)}
-                        className="text-xs text-[#a63a2a] hover:underline cursor-pointer shrink-0"
-                      >
-                        {tr(lang, '卸下', 'Off')}
-                      </button>
+                    <div className="space-y-1 mt-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-xs text-[#8f6b2e] font-semibold truncate">
+                          {itemName(lang, eqItem.id, eqItem.name)}
+                          {lv > 0 ? ` +${lv}` : ''}
+                        </span>
+                        <button
+                          onClick={() => onUnequip(slot)}
+                          className="text-xs text-[#a63a2a] hover:underline cursor-pointer shrink-0"
+                        >
+                          {tr(lang, '卸下', 'Off')}
+                        </button>
+                      </div>
+                      {(state.itemAffixes?.[eqId!] || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {(state.itemAffixes?.[eqId!] || []).map((af, idx) => (
+                            <span
+                              key={idx}
+                              className={`px-1 py-0.5 rounded border text-[9px] font-semibold ${affixRarityBadgeClass(af.rarity)}`}
+                            >
+                              {formatAffix(af, lang)}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <span className="text-xs text-[#918471] mt-1">{tr(lang, '空置', 'Empty')}</span>
@@ -274,10 +288,13 @@ export const InventoryModal: React.FC<InventoryModalProps> = ({
                       </div>
                       <p className="text-xs text-[#64594a] mt-1 truncate">{itemDesc(lang, d.id, d.desc)}</p>
                       {affixes.length > 0 && (
-                        <div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[11px] font-medium">
+                        <div className="flex flex-wrap gap-1.5 mt-1.5 text-[10px] font-semibold">
                           {affixes.map((af, idx) => (
-                            <span key={idx} className={affixRarityColor(af.rarity)}>
-                              {formatAffix(af, lang)}
+                            <span
+                              key={idx}
+                              className={`px-1.5 py-0.5 rounded border ${affixRarityBadgeClass(af.rarity)}`}
+                            >
+                              [{affixRarityLabel(af.rarity, lang)}] {formatAffix(af, lang)}
                             </span>
                           ))}
                         </div>

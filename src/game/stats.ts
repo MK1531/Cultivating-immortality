@@ -14,6 +14,8 @@ import {
 } from '../types';
 import { getRootMeta } from '../data/roots';
 import type { ItemAffix } from '../data/affixes';
+import { calcEndingCodexBonus } from './story';
+import { calcArtifactSetBonus, calcHeavenlyWeaponTotals } from './artifactSets';
 
 export const EVOLVED_PET_META: Record<
   string,
@@ -168,12 +170,17 @@ export const calcMaxHp = (state: GameState): number => {
   const karma = getKarmaBonus(state);
   const root = getRootBonus(state);
   const affix = getAffixTotals(state);
+  const codex = calcEndingCodexBonus(state.unlockedEndings);
+  const setBonus = calcArtifactSetBonus(state.equipped);
+  const hw = calcHeavenlyWeaponTotals(state.heavenlyWeapons);
   const r = REALMS[state.realm] || REALMS[0];
-  let base = 80 + state.bone * 8 + r.hp + state.eqHp + ench.hp + tw.hp + (dh.hpBonus || 0);
+  let base = 80 + state.bone * 8 + r.hp + state.eqHp + ench.hp + tw.hp + hw.hpBonus + (dh.hpBonus || 0);
   if (formBonus.hp) base = Math.floor(base * (1 + formBonus.hp));
   if (formBonus.all) base = Math.floor(base * (1 + formBonus.all));
   if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
   if (root.hpPct) base = Math.floor(base * (1 + root.hpPct));
+  if (codex.hpPct) base = Math.floor(base * (1 + codex.hpPct));
+  if (setBonus.hpPct) base = Math.floor(base * (1 + setBonus.hpPct));
   if (affix.hpPct) base = Math.floor(base * (1 + affix.hpPct / 100));
   base = Math.floor(base * karma.statMult);
   return base;
@@ -193,14 +200,19 @@ export const calcAtk = (state: GameState): number => {
   const karma = getKarmaBonus(state);
   const root = getRootBonus(state);
   const affix = getAffixTotals(state);
+  const codex = calcEndingCodexBonus(state.unlockedEndings);
+  const setBonus = calcArtifactSetBonus(state.equipped);
+  const hw = calcHeavenlyWeaponTotals(state.heavenlyWeapons);
   const r = REALMS[state.realm] || REALMS[0];
-  let base = 5 + state.bone * 1.5 + r.atk + state.eqAtk + tw.atk + (dh.atkBonus || 0);
+  let base = 5 + state.bone * 1.5 + r.atk + state.eqAtk + tw.atk + hw.atkBonus + (dh.atkBonus || 0);
   if (formBonus.atkPct) base = Math.floor(base * (1 + formBonus.atkPct));
   if (formBonus.all) base = Math.floor(base * (1 + formBonus.all));
   if (petBonus.atkPct) base = Math.floor(base * (1 + petBonus.atkPct));
   if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
   if (sectTech.effect === 'atk' && sectTech.val) base = Math.floor(base * (1 + sectTech.val));
   if (root.atkPct) base = Math.floor(base * (1 + root.atkPct));
+  if (codex.atkPct) base = Math.floor(base * (1 + codex.atkPct));
+  if (setBonus.atkPct) base = Math.floor(base * (1 + setBonus.atkPct));
   if (affix.atkPct) base = Math.floor(base * (1 + affix.atkPct / 100));
   if (state.activeCompanion === 'feiyu') base = Math.floor(base * 1.03);
   base = Math.floor(base * karma.statMult);
@@ -215,13 +227,18 @@ export const calcDef = (state: GameState): number => {
   const karma = getKarmaBonus(state);
   const root = getRootBonus(state);
   const affix = getAffixTotals(state);
+  const codex = calcEndingCodexBonus(state.unlockedEndings);
+  const setBonus = calcArtifactSetBonus(state.equipped);
+  const hw = calcHeavenlyWeaponTotals(state.heavenlyWeapons);
   const r = REALMS[state.realm] || REALMS[0];
-  let base = 3 + state.bone * 1.0 + r.def + state.eqDef + tw.def + (dh.defBonus || 0);
+  let base = 3 + state.bone * 1.0 + r.def + state.eqDef + tw.def + hw.defBonus + (dh.defBonus || 0);
   if (formBonus.defPct) base = Math.floor(base * (1 + formBonus.defPct));
   if (formBonus.all) base = Math.floor(base * (1 + formBonus.all));
   if (petBonus.defPct) base = Math.floor(base * (1 + petBonus.defPct));
   if (petBonus.all) base = Math.floor(base * (1 + petBonus.all));
   if (root.defPct) base = Math.floor(base * (1 + root.defPct));
+  if (codex.defPct) base = Math.floor(base * (1 + codex.defPct));
+  if (setBonus.defPct) base = Math.floor(base * (1 + setBonus.defPct));
   if (affix.defPct) base = Math.floor(base * (1 + affix.defPct / 100));
   if (state.activeCompanion === 'feiyu') base = Math.floor(base * 1.05);
   base = Math.floor(base * karma.statMult);
@@ -234,7 +251,10 @@ export const calcEff = (state: GameState): number => {
   const karma = getKarmaBonus(state);
   const root = getRootBonus(state);
   const affix = getAffixTotals(state);
-  return (1 + state.wit * 0.06 + state.eqEff + (formBonus.cultEff || 0) + (dh.cultBonus || 0) + affix.cultEff / 100) * karma.cultMult * root.cultMult;
+  const codex = calcEndingCodexBonus(state.unlockedEndings);
+  const setBonus = calcArtifactSetBonus(state.equipped);
+  const hw = calcHeavenlyWeaponTotals(state.heavenlyWeapons);
+  return (1 + state.wit * 0.06 + state.eqEff + (formBonus.cultEff || 0) + (dh.cultBonus || 0) + affix.cultEff / 100 + codex.cultPct + setBonus.cultPct + hw.cultPct) * karma.cultMult * root.cultMult;
 };
 
 export const updateEquipmentBonuses = (equipped: GameState['equipped'], equipLv: Record<string, number>) => {
@@ -352,7 +372,8 @@ export const calcReincarnationKarma = (state: GameState): number => {
   const realmKarma = 3 + (state.realm - 18) * 2;
   const towerKarma = Math.floor((state.towerBestFloor || 0) / 10);
   const achieveKarma = Math.floor((state.achieved?.length || 0) / 5);
-  return Math.max(3, realmKarma + towerKarma + achieveKarma);
+  const codexKarma = calcEndingCodexBonus(state.unlockedEndings).karmaFlat;
+  return Math.max(3, realmKarma + towerKarma + achieveKarma + codexKarma);
 };
 
 export interface OfflineGainsResult {

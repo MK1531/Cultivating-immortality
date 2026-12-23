@@ -5,6 +5,7 @@ import { GameState, KARMA_PERKS, REALMS } from '../types';
 import { Lang, tr, KARMA_PERK_EN, realmLabel } from '../i18n';
 import { calcReincarnationKarma } from '../game/stats';
 import { getRootMeta, rootTierLabel } from '../data/roots';
+import { STORY_ENDINGS, calcEndingCodexBonus } from '../game/story';
 
 interface ReincarnationModalProps {
   lang: Lang;
@@ -27,6 +28,9 @@ export const ReincarnationModal: React.FC<ReincarnationModalProps> = ({
   const reincCount = state.reincarnations || 0;
   const reqRealmName = realmLabel(lang, 18, REALMS[18]?.name || '合体');
   const root = getRootMeta(state.spiritualRoot);
+  const unlockedEndingIds: string[] = Array.from(new Set<string>(state.unlockedEndings || []));
+  const codexBonus = calcEndingCodexBonus(unlockedEndingIds);
+  const totalEndings = Object.keys(STORY_ENDINGS).length;
 
   return (
     <motion.div
@@ -107,10 +111,19 @@ export const ReincarnationModal: React.FC<ReincarnationModalProps> = ({
                 <p className="text-xs text-[#64594a] mt-1 leading-relaxed">
                   {tr(
                     lang,
-                    '重置境界、灵石、背包装备与宗门进度；保留成就、渡劫神兵、最高妖塔层数、因果功德与永久天赋，并免费重随五行灵根。',
-                    'Resets realm, stones, gear, and sect progress. Keeps achievements, tribulation weapons, best tower floor, karma, perks, and freely rerolls your spiritual root.'
+                    '重置境界、灵石、背包装备与宗门进度；保留成就、渡劫神兵、最高妖塔层数、结局图录加成、因果功德与永久天赋，并免费重随五行灵根。',
+                    'Resets realm, stones, gear, and sect progress. Keeps achievements, tribulation weapons, best tower floor, Ending Codex bonuses, karma, perks, and freely rerolls your spiritual root.'
                   )}
                 </p>
+                {unlockedEndingIds.length > 0 && (
+                  <p className="text-[11px] font-semibold text-[#2e6f5e] mt-1.5 tabular-nums">
+                    {tr(
+                      lang,
+                      `结局图录 (${unlockedEndingIds.length}/${totalEndings})：修炼+${Math.round(codexBonus.cultPct * 100)}% · 攻+${Math.round(codexBonus.atkPct * 100)}% · 防+${Math.round(codexBonus.defPct * 100)}% · 血+${Math.round(codexBonus.hpPct * 100)}% · 转世功德+${codexBonus.karmaFlat}`,
+                      `Ending Codex (${unlockedEndingIds.length}/${totalEndings}): Cult+${Math.round(codexBonus.cultPct * 100)}% · ATK+${Math.round(codexBonus.atkPct * 100)}% · DEF+${Math.round(codexBonus.defPct * 100)}% · HP+${Math.round(codexBonus.hpPct * 100)}% · Karma+${codexBonus.karmaFlat}`
+                    )}
+                  </p>
+                )}
               </div>
               <div className="text-right shrink-0">
                 <div className="text-2xl font-bold tabular-nums text-[#a63a2a]">

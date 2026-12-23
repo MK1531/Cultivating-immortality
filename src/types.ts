@@ -906,6 +906,22 @@ export interface GameState {
   auctionBoughtIds?: string[];
   auctionManualSeedOffset?: number;
   autoSellWeakGear?: boolean;
+  storyChoices?: Record<string, string>;
+  storySubChoices?: Record<string, string>;
+  storyAlignment?: { righteous: number; demonic: number; free: number };
+  storyEndingId?: string | null;
+  unlockedEndings?: string[];
+  dualCultCd?: Record<string, number>;
+  furnaceLv?: number;
+  mutatedPills?: number;
+  lastBackupTurn?: number;
+  lastBackupAt?: number;
+  backupReminderDismissedTurn?: number;
+  heavenlyWeapons?: string[];
+  roguelikeBestFloor?: number;
+  decreeSeasonKey?: string;
+  decreeProgress?: Record<string, number>;
+  decreeClaimed?: string[];
 }
 
 export const INITIAL_STATE: GameState = {
@@ -1012,4 +1028,20 @@ export const INITIAL_STATE: GameState = {
   auctionBoughtIds: [],
   auctionManualSeedOffset: 0,
   autoSellWeakGear: false,
+  storyChoices: {},
+  storySubChoices: {},
+  storyAlignment: { righteous: 0, demonic: 0, free: 0 },
+  storyEndingId: null,
+  unlockedEndings: [],
+  dualCultCd: {},
+  furnaceLv: 0,
+  mutatedPills: 0,
+  lastBackupTurn: 0,
+  lastBackupAt: 0,
+  backupReminderDismissedTurn: 0,
+  heavenlyWeapons: [],
+  roguelikeBestFloor: 0,
+  decreeSeasonKey: '',
+  decreeProgress: {},
+  decreeClaimed: [],
 };

@@ -119,3 +119,37 @@ html, body {
 .anim-flash-emerald {
   animation: flashEmerald 0.4s ease-out;
 }
+
+/* Subtle ambient floating ink wisps & qi motes on warm Xuan paper */
+@keyframes floatQi {
+  0% { transform: translate3d(0, 0, 0) scale(0.85); opacity: 0; }
+  18% { opacity: 0.48; }
+  75% { opacity: 0.28; }
+  100% { transform: translate3d(28px, -110px, 0) scale(1.15); opacity: 0; }
+}
+
+@keyframes driftInkWisp {
+  0% { transform: translate3d(-12px, 0, 0) scale(0.96); opacity: 0.06; }
+  50% { transform: translate3d(18px, -14px, 0) scale(1.06); opacity: 0.12; }
+  100% { transform: translate3d(-12px, 0, 0) scale(0.96); opacity: 0.06; }
+}
+
+.ambient-qi-mote {
+  animation: floatQi linear infinite;
+  will-change: transform, opacity;
+}
+
+.ambient-ink-wisp {
+  animation: driftInkWisp ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ambient-qi-mote,
+  .ambient-ink-wisp,
+  .aurora-glow-1,
+  .aurora-glow-2 {
+    animation: none !important;
+  }
+}
+
