@@ -1,6 +1,11 @@
 package com.example
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,10 +30,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.game.*
@@ -44,6 +56,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
         setContent {
             XiuxianTheme {
                 XiuxianApp()
@@ -82,6 +99,37 @@ fun XiuxianApp(vm: GameViewModel = viewModel()) {
             onToggleMute = { vm.toggleMute() }
         )
         return
+    }
+
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(context, lifecycleOwner, ui.immersiveMode) {
+        val activity = context.findActivity()
+        val window = activity?.window
+        val applyStatusBarMode = {
+            if (window != null) {
+                WindowCompat.setDecorFitsSystemWindows(window, false)
+                val controller = WindowInsetsControllerCompat(window, window.decorView)
+                controller.isAppearanceLightStatusBars = true
+                if (ui.immersiveMode) {
+                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsetsCompat.Type.statusBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.statusBars())
+                }
+            }
+        }
+        applyStatusBarMode()
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) applyStatusBarMode()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            if (window != null) {
+                WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.statusBars())
+            }
+        }
     }
 
     BoxWithConstraints(
@@ -240,7 +288,12 @@ private fun TopStatusHeader(
         border = BorderStroke(1.dp, InkColors.BorderSoft),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .padding(horizontal = 10.dp, vertical = 6.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -300,6 +353,11 @@ private fun TopStatusHeader(
                                 onClick = { vm.toggleAmbient(); onToggleSettings(false) }
                             )
                             DropdownMenuItem(
+                                text = { Text(if (ui.immersiveMode) tr(lang, "关闭状态栏沉浸", "Immersive OFF") else tr(lang, "状态栏沉浸（隐藏状态栏）", "Immersive (Hide Status Bar)")) },
+                                leadingIcon = { Icon(if (ui.immersiveMode) Icons.Rounded.Fullscreen else Icons.Rounded.FullscreenExit, contentDescription = null) },
+                                onClick = { vm.toggleImmersive(); onToggleSettings(false) }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(tr(lang, "轮回功德殿", "Reincarnation")) },
                                 leadingIcon = { Icon(Icons.Rounded.Autorenew, contentDescription = null) },
                                 onClick = { onToggleSettings(false); vm.openModal(ActiveModal.REINCARNATION) }
@@ -339,6 +397,7 @@ private fun BottomTabBar(activeTab: MainTab, lang: Lang, onSelect: (MainTab) -> 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -374,4 +433,10 @@ private fun BottomTabBar(activeTab: MainTab, lang: Lang, onSelect: (MainTab) -> 
             }
         }
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
