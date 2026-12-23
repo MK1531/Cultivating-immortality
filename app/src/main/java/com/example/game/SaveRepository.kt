@@ -12,9 +12,20 @@ class SaveRepository(context: Context) {
         val parsed = raw?.let {
             runCatching { json.decodeFromString(GameState.serializer(), it) }.getOrNull()
         } ?: GameState()
-        return if (parsed.spiritualRoot == null) {
+        val rooted = if (parsed.spiritualRoot == null) {
             parsed.copy(spiritualRoot = RootsData.rollSpiritualRoot(parsed.reincarnations))
         } else parsed
+        return refreshCompanionMeta(rooted)
+    }
+
+    // 仅在 ViewModel 初始化读取存档时执行：按默认表刷新仙友静态姓名/设定文本，保留玩家已积累的好感度
+    private fun refreshCompanionMeta(state: GameState): GameState {
+        val defaultsById = GameData.DEFAULT_RELATIONS.associateBy { it.id }
+        val updated = state.relations.map { saved ->
+            defaultsById[saved.id]?.copy(favor = saved.favor) ?: saved
+        }
+        val missing = GameData.DEFAULT_RELATIONS.filter { d -> state.relations.none { it.id == d.id } }
+        return state.copy(relations = updated + missing)
     }
 
     fun saveState(state: GameState) {

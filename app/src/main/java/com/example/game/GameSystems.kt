@@ -166,10 +166,10 @@ object CompanionSystem {
         val baseCult = floor((140 + realm * 55) * tier.cultMult * (0.9 + roll * 0.25)).toInt()
         val baseStone = floor((45 + realm * 25) * tier.cultMult).toInt()
         return when (compId) {
-            "feiyu" -> DualCultEvent("双剑合璧 · 晨露演锋", "Twin Blades · Dawn Sparring", "山风掠过竹林，你与厉飞雨气息交融，以剑意互相砥砺，经脉如溪水归海般贯通。", "Bamboo whispers in the dawn wind as your blade intent locks with Li Feiyu's.", baseCult, (baseStone * 0.7).toInt(), 6 + if (roll > 0.65) 3 else 0, 0, if (roll > 0.6) 2 else 1)
-            "yaoyi" -> DualCultEvent("清音共鸣 · 冰心引灵", "Jade Resonance · Twin Breathing", "琴音徐徐，白瑶怡以妙音心法引你入定，丹田灵雾如雪莲绽放。", "Guided by Bai Yaoyi's zither melody, your spirit senses bloom like snow lotuses.", (baseCult * 1.12).toInt(), (baseStone * 0.5).toInt(), 7 + if (roll > 0.6) 3 else 0, if (roll > 0.75) 1 else 0, 1)
-            "hanli" -> DualCultEvent("静室参丹 · 吐纳同契", "Quiet Study · Shared Circulation", "你与韩立布下隔音小阵，轮流护法吐纳，青木灵韵回旋三周。", "Behind a hushed ward, you and Han Li circulate pure verdant qi three cycles.", (baseCult * 1.05).toInt(), baseStone, 6, if (roll > 0.55) 2 else 1, 1)
-            else -> DualCultEvent("星海同灯 · 灵犀共修", "Starlight Lantern · Dual Cultivation", "楼台夜色微凉，紫灵仙子燃起安神沉香，灵气在彼此掌心流转。", "By lantern light, Lady Ziling lights incense as qi loops from palm to palm.", (baseCult * 1.08).toInt(), (baseStone * 1.25).toInt(), 8, if (roll > 0.65) 1 else 0, if (roll > 0.7) 2 else 1)
+            "feiyu" -> DualCultEvent("双剑合璧 · 晨露演锋", "Twin Blades · Dawn Sparring", "山风掠过竹林，你与沈砺锋气息交融，以剑意互相砥砺，经脉如溪水归海般贯通。", "Bamboo whispers in the dawn wind as your blade intent locks with Shen Lifeng's.", baseCult, (baseStone * 0.7).toInt(), 6 + if (roll > 0.65) 3 else 0, 0, if (roll > 0.6) 2 else 1)
+            "yaoyi" -> DualCultEvent("清音共鸣 · 冰心引灵", "Jade Resonance · Twin Breathing", "琴音徐徐，洛清徽以清商心法引你入定，丹田灵雾如雪莲绽放。", "Guided by Luo Qinghui's zither melody, your spirit senses bloom like snow lotuses.", (baseCult * 1.12).toInt(), (baseStone * 0.5).toInt(), 7 + if (roll > 0.6) 3 else 0, if (roll > 0.75) 1 else 0, 1)
+            "hanli" -> DualCultEvent("静室参丹 · 吐纳同契", "Quiet Study · Shared Circulation", "你与顾守拙布下隔音小阵，轮流护法吐纳，青木灵韵回旋三周。", "Behind a hushed ward, you and Gu Shouzhuo circulate pure verdant qi three cycles.", (baseCult * 1.05).toInt(), baseStone, 6, if (roll > 0.55) 2 else 1, 1)
+            else -> DualCultEvent("星海同灯 · 灵犀共修", "Starlight Lantern · Dual Cultivation", "楼台夜色微凉，萧绾星燃起安神沉香，灵气在彼此掌心流转。", "By lantern light, Xiao Wanxing lights incense as qi loops from palm to palm.", (baseCult * 1.08).toInt(), (baseStone * 1.25).toInt(), 8, if (roll > 0.65) 1 else 0, if (roll > 0.7) 2 else 1)
         }
     }
 }

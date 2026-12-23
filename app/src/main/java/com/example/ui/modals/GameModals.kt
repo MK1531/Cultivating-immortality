@@ -162,7 +162,7 @@ fun ShopModal(ui: GameUiState, vm: GameViewModel) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            tr(lang, "持有灵石：${s.stones}${if (discount < 1.0) " (紫灵九折)" else ""}", "Stones: ${s.stones}${if (discount < 1.0) " (10% off)" else ""}"),
+            tr(lang, "持有灵石：${s.stones}${if (discount < 1.0) " (仙友九折)" else ""}", "Stones: ${s.stones}${if (discount < 1.0) " (10% off)" else ""}"),
             style = MaterialTheme.typography.labelLarge,
             color = InkColors.BronzeDark
         )
