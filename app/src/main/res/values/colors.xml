@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="parchment_bg">#f4efe4</color>
+    <color name="parchment_card">#fbf8f1</color>
+    <color name="ink_primary">#1f1c17</color>
+    <color name="seal_vermilion">#a63a2a</color>
+    <color name="jade_accent">#2e6f5e</color>
+    <color name="bronze_accent">#8f6b2e</color>
+</resources>

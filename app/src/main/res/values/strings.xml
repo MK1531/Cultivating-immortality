@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">文字修仙</string>
+    <string name="title_seal_top">问道</string>
+    <string name="title_seal_bottom">长生</string>
+    <string name="nav_cultivate">修炼</string>
+    <string name="nav_sect">宗门</string>
+    <string name="nav_alchemy">炼丹</string>
+    <string name="nav_artifacts">炼器</string>
+    <string name="nav_adventure">秘境</string>
+    <string name="nav_dao">道心</string>
+    <string name="nav_companions">仙友</string>
+    <string name="nav_achievements">成就</string>
+    <string name="content_desc_title_art">水墨仙山画卷</string>
+    <string name="content_desc_banner_art">水墨画卷背景</string>
+    <string name="content_desc_audio_toggle">音效开关</string>
+    <string name="content_desc_lang_toggle">语言切换</string>
+    <string name="content_desc_settings">设置菜单</string>
+    <string name="content_desc_close">关闭</string>
+    <string name="content_desc_back">返回</string>
+    <string name="content_desc_bag">乾坤袋</string>
+    <string name="content_desc_shop">万宝坊市</string>
+</resources>
