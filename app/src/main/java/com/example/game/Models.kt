@@ -175,7 +175,8 @@ data class GameState(
     val roguelikeBestFloor: Int = 0,
     val decreeSeasonKey: String = "",
     val decreeProgress: Map<String, Int> = emptyMap(),
-    val decreeClaimed: List<String> = emptyList()
+    val decreeClaimed: List<String> = emptyList(),
+    val spiritHpBonus: Int = 0
 )
 
 data class Realm(

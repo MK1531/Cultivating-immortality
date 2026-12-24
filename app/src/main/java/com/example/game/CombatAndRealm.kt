@@ -42,7 +42,10 @@ data class CombatPlayerStats(
     val spCostMult: Double,
     val regenPct: Double,
     val spRegenBonus: Double,
-    val elemBonus: Double
+    val elemBonus: Double,
+    val fireBonus: Double = 0.0,
+    val iceBonus: Double = 0.0,
+    val thunderBonus: Double = 0.0
 )
 
 data class PlayerActionResult(
@@ -94,11 +97,19 @@ object CombatSystem {
         sk.trueDmg?.let { td ->
             val crit = Random.nextDouble() < p.critChance
             val dmg = floor((td * lvMult + p.atk * 0.9) * if (crit) 1.45 else 1.0).toInt()
-            return PlayerActionResult("trueDmg", max(0, enemyHp - dmg), p.hp, baseSp, shieldTurns, dmg, 0, 0, crit, cost)
+            val totalDrain = (sk.drainPct ?: 0.0) + p.lifestealPct / 100.0
+            val healed = if (totalDrain > 0) max(1, floor(dmg * totalDrain).toInt()) else 0
+            return PlayerActionResult("trueDmg", max(0, enemyHp - dmg), min(p.maxHp, p.hp + healed), baseSp, shieldTurns, dmg, healed, 0, crit, cost)
         }
         val effDef = enemyDef * max(0.2, 1.0 - p.piercePct / 100.0)
         val crit = Random.nextDouble() < p.critChance
-        val raw = max(6.0, p.atk * (sk.dmgMult ?: 1.4) * lvMult * (1.0 + p.elemBonus) - effDef * 0.25)
+        val skElemBonus = when (sk.id) {
+            "fire" -> p.fireBonus
+            "ice" -> p.iceBonus
+            "thunder" -> p.thunderBonus
+            else -> 0.0
+        }
+        val raw = max(6.0, p.atk * (sk.dmgMult ?: 1.4) * lvMult * (1.0 + skElemBonus) - effDef * 0.25)
         val dmg = floor(raw * (if (crit) 1.5 else 1.0) * (0.94 + Random.nextDouble() * 0.14)).toInt()
         val totalDrain = (sk.drainPct ?: 0.0) + p.lifestealPct / 100.0
         val healed = if (totalDrain > 0) max(1, floor(dmg * totalDrain).toInt()) else 0
@@ -435,4 +446,17 @@ object SectSystems {
             t.copy(id = "decree_${year}_${season}_${t.metric}")
         }
     }
+
+    fun decreeSeasonKey(s: GameState): String = "${s.year}_${s.season}"
+
+    fun decreeProgress(s: GameState, d: SeasonalDecree): Int =
+        if (s.decreeSeasonKey == decreeSeasonKey(s)) (s.decreeProgress[d.metric] ?: 0) else 0
+
+    fun isDecreeClaimed(s: GameState, d: SeasonalDecree): Boolean =
+        s.decreeSeasonKey == decreeSeasonKey(s) && d.id in s.decreeClaimed
+
+    fun getClaimableDecrees(s: GameState): List<SeasonalDecree> =
+        getSeasonalDecrees(s.year, s.season).filter { d ->
+            decreeProgress(s, d) >= d.target && !isDecreeClaimed(s, d)
+        }
 }

@@ -16,7 +16,14 @@ fun GameViewModel.joinSect(sectId: String) {
 }
 
 fun GameViewModel.leaveSect() {
-    commit { it.copy(sect = null, sectRank = 0, sectContribute = 0) }
+    commit { p ->
+        val oldSect = p.sect
+        val clearedActive = p.activeSectTech?.let { id ->
+            val meta = GameData.SECT_TECHNIQUES.find { it.id == id }
+            if (meta != null && meta.sect == oldSect) null else id
+        }
+        p.copy(sect = null, sectRank = 0, sectContribute = 0, activeSectTech = clearedActive)
+    }
     addLog(tr(lang, "退出宗门，重为散修。", "Left the sect."), "info")
 }
 
@@ -87,10 +94,9 @@ fun GameViewModel.buySectShopItem(entry: SectShopItem) {
 
 fun GameViewModel.claimSeasonalDecree(decreeId: String) {
     val d = SectSystems.getSeasonalDecrees(s.year, s.season).find { it.id == decreeId } ?: return
-    val key = "${s.year}_${s.season}"
-    if (s.decreeSeasonKey == key && decreeId in s.decreeClaimed) return
-    val cur = if (s.decreeSeasonKey == key) (s.decreeProgress[d.metric] ?: 0) else 0
-    if (cur < d.target) return
+    val key = SectSystems.decreeSeasonKey(s)
+    if (SectSystems.isDecreeClaimed(s, d)) return
+    if (SectSystems.decreeProgress(s, d) < d.target) return
     sound.play("loot", ui.value.isMuted)
     commit { p ->
         val inv = d.itemId?.let { addItemToInv(p.inv, it, 1) } ?: p.inv
@@ -100,12 +106,8 @@ fun GameViewModel.claimSeasonalDecree(decreeId: String) {
 }
 
 fun GameViewModel.claimAllSeasonalDecrees() {
-    val key = "${s.year}_${s.season}"
-    val claimable = SectSystems.getSeasonalDecrees(s.year, s.season).filter { d ->
-        val prog = if (s.decreeSeasonKey == key) (s.decreeProgress[d.metric] ?: 0) else 0
-        val claimed = s.decreeSeasonKey == key && d.id in s.decreeClaimed
-        prog >= d.target && !claimed
-    }
+    val key = SectSystems.decreeSeasonKey(s)
+    val claimable = SectSystems.getClaimableDecrees(s)
     if (claimable.isEmpty()) return
     sound.play("loot", ui.value.isMuted)
     haptics.success(ui.value.isHapticsEnabled)
@@ -131,9 +133,12 @@ fun GameViewModel.claimAllSeasonalDecrees() {
 }
 
 fun GameViewModel.openTournament() {
+    if (s.sectCompetitionCd > 0) {
+        addLog(tr(lang, "百宗大比休整中，还需 ${s.sectCompetitionCd} 回合。", "Tournament cooldown: ${s.sectCompetitionCd} turns left."), "info")
+        return
+    }
     val power = StatsCalc.calcAtk(s) * 2 + StatsCalc.calcDef(s) + StatsCalc.calcMaxHp(s) / 10
     val bracket = SectSystems.createBracket(power)
-    // Using reflection-free helper on ViewModel via direct method call below
     setTournamentBracket(bracket)
     openModal(ActiveModal.TOURNAMENT)
 }
@@ -150,6 +155,7 @@ fun GameViewModel.fightTournamentRound(stance: TournamentStance) {
             p.copy(
                 stones = p.stones + rew.stones, totalStones = p.totalStones + rew.stones,
                 sectContribute = p.sectContribute + rew.contribute, karma = p.karma + rew.karma,
+                sectCompetitionCd = 8,
                 tournamentWins = p.tournamentWins + if (next.placement == "champion") 1 else 0,
                 inv = rew.oreId?.let { addItemToInv(p.inv, it, 1) } ?: p.inv
             )
@@ -179,10 +185,7 @@ fun GameViewModel.brewPill(rcp: Recipe, qty: Int = 1) {
     val batches = min(qty, herbs / rcp.need)
     if (batches <= 0) { addLog(tr(lang, "灵草不足！需要 ${rcp.need} 株。", "Need ${rcp.need} herbs."), "danger"); return }
     val furnace = FurnaceSystem.getTier(s.furnaceLv)
-    val fb = StatsCalc.getFormationBonus(s)
-    val st = StatsCalc.getSectTechBonus(s)
-    val rootAlch = RootsData.getRootMeta(s.spiritualRoot).alchemyBonus
-    val rate = 0.70 + s.wit * 0.01 + furnace.qualityBonus * 0.5 + (if (s.sect == "dan") 0.2 else 0.0) + (fb["alchemy"] ?: 0.0) + rootAlch + (if (st?.effect == "alchemy") st.valAmount else 0.0)
+    val rate = StatsCalc.calcAlchemyRate(s)
     var success = 0; var saved = 0; var mutated = 0
     var curInv = s.inv
     repeat(batches) {
@@ -206,7 +209,7 @@ fun GameViewModel.brewPill(rcp: Recipe, qty: Int = 1) {
         while (exp >= lv * 50 && lv < 10) { exp -= lv * 50; lv++ }
         val (syncedRecipes, newly) = CraftSourceGuide.unlockMilestoneRecipes(p.recipes, lv)
         unlockedNew = newly
-        p.copy(inv = curInv, totalAlchemy = p.totalAlchemy + success, alchemyExp = exp, alchemyLv = lv, mutatedPills = p.mutatedPills + mutated, recipes = syncedRecipes)
+        p.copy(inv = curInv, totalAlchemy = p.totalAlchemy + success, alchemyExp = exp, alchemyLv = lv, mutatedPills = p.mutatedPills + mutated, extremePills = p.extremePills + mutated, recipes = syncedRecipes)
     }
     unlockedNew.forEach { rId ->
         val rName = GameData.RECIPES.find { it.id == rId }?.name ?: rId
@@ -237,6 +240,10 @@ fun GameViewModel.craftArtifact(bp: ArtifactBlueprint) {
 
 fun GameViewModel.upgradeEquipment(itemId: String) {
     val curLv = s.equipLv[itemId] ?: 0
+    if (curLv >= 15) {
+        addLog(tr(lang, "该装备已强化至上限 (+15)。", "Gear already at max enhancement (+15)."), "info")
+        return
+    }
     val cost = (100 + curLv * 120).toLong()
     val matId = if (curLv >= 5) "stone_high" else "stone_up"
     if (s.stones < cost || countItem(matId) < 1) { addLog(tr(lang, "需 $cost 石 + ${GameData.ITEM_MAP[matId]?.name}×1。", "Need $cost stones + mat."), "danger"); return }
@@ -341,7 +348,7 @@ fun GameViewModel.refineSpiritItem(id: String) {
             "bone" -> p.copy(spiritItems = nextS, bone = p.bone + def.valAmount)
             "wit" -> p.copy(spiritItems = nextS, wit = p.wit + def.valAmount)
             "all" -> p.copy(spiritItems = nextS, bone = p.bone + 1, wit = p.wit + 1, luck = p.luck + 1)
-            "hp" -> p.copy(spiritItems = nextS, eqHp = p.eqHp + def.valAmount)
+            "hp" -> p.copy(spiritItems = nextS, spiritHpBonus = p.spiritHpBonus + def.valAmount)
             else -> p.copy(spiritItems = nextS, inv = addItemToInv(p.inv, "stone_up", 1))
         }
     }
@@ -524,6 +531,13 @@ fun GameViewModel.isAchDone(id: String): Boolean = id in s.achieved || when (id)
     "explorer" -> s.zonesCleared >= 1
     "dao_init" -> s.daoComprehend >= 3
     "form_master" -> s.activeFormations.size >= 4
+    "pet_master" -> s.pets.any { StatsCalc.isEvolvedPet(it.id) }
+    "treasure_hunter" -> {
+        val rareIds = setOf("sword_gold", "sword_ancient", "armor_spirit", "ring", "ring_adv", "ring_void", "sword_flame_gold", "armor_flame_gold", "sword_void_jade", "armor_void_jade")
+        s.inv.any { it.qty > 0 && it.id in rareIds } || ArtifactSets.equippedIds(s.equipped).any { it in rareIds }
+    }
+    "seclude_10" -> s.totalSeclude >= 10
+    "elixir" -> s.extremePills >= 1 || s.mutatedPills >= 1
     "legendary" -> s.realm >= 16
     "immortal" -> s.realm >= 21
     else -> false
@@ -535,8 +549,11 @@ fun GameViewModel.claimAchievement(id: String, reward: Int) {
     commit { p -> p.copy(stones = p.stones + reward, totalStones = p.totalStones + reward, claimedAchievements = p.claimedAchievements + id, achieved = if (id in p.achieved) p.achieved else p.achieved + id) }
 }
 
+fun GameViewModel.claimableAchievements(): List<Achievement> =
+    GameData.ACHIEVEMENTS.filter { isAchDone(it.id) && it.id !in s.claimedAchievements }
+
 fun GameViewModel.claimAllAchievements() {
-    val claimable = GameData.ACHIEVEMENTS.filter { isAchDone(it.id) && it.id !in s.claimedAchievements }
+    val claimable = claimableAchievements()
     if (claimable.isEmpty()) return
     val total = claimable.sumOf { it.reward }.toLong()
     sound.play("breakthrough", ui.value.isMuted)
@@ -576,11 +593,13 @@ fun GameViewModel.performReincarnation() {
     if (gain <= 0) return
     val prev = s
     val startLv = prev.karmaPerks["karma_start"] ?: 0
+    val keepHighRoot = prev.spiritualRoot?.tier in setOf("mythic", "epic")
+    val nextRoot = if (keepHighRoot) prev.spiritualRoot else RootsData.rollSpiritualRoot(prev.reincarnations + 1)
     val next = GameState(
         reincarnations = prev.reincarnations + 1,
         karma = prev.karma + gain,
         karmaPerks = prev.karmaPerks,
-        spiritualRoot = RootsData.rollSpiritualRoot(prev.reincarnations + 1),
+        spiritualRoot = nextRoot,
         unlockedEndings = prev.unlockedEndings,
         heavenlyWeapons = prev.heavenlyWeapons,
         stones = 120L + startLv * 500L,

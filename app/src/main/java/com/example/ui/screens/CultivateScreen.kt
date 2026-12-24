@@ -36,7 +36,7 @@ import com.example.ui.GameUiState
 import com.example.ui.GameViewModel
 import com.example.ui.MainTab
 import com.example.ui.components.*
-import com.example.ui.isAchDone
+import com.example.ui.claimableAchievements
 import com.example.ui.theme.InkColors
 import com.example.ui.theme.SerifDisplayFamily
 import kotlin.math.cos
@@ -62,13 +62,8 @@ fun CultivateScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mod
     val progress = if (nextRealm != null && nextRealm.cult > 0) (s.cult.toFloat() / nextRealm.cult.toFloat()).coerceIn(0f, 1f) else 1f
     val autoActive = s.realm >= 1 && s.autoMeditate
     val gearUpgrades = StatsCalc.findBestGearForSlots(s)
-    val claimableAchCount = GameData.ACHIEVEMENTS.count { vm.isAchDone(it.id) && it.id !in s.claimedAchievements }
-    val decreeKey = "${s.year}_${s.season}"
-    val claimableDecreeCount = SectSystems.getSeasonalDecrees(s.year, s.season).count { d ->
-        val prog = if (s.decreeSeasonKey == decreeKey) (s.decreeProgress[d.metric] ?: 0) else 0
-        val claimed = s.decreeSeasonKey == decreeKey && d.id in s.decreeClaimed
-        prog >= d.target && !claimed
-    }
+    val claimableAchCount = vm.claimableAchievements().size
+    val claimableDecreeCount = SectSystems.getClaimableDecrees(s).size
     val nextCave = GameData.CAVE_LEVELS.getOrNull(s.caveLv + 1)
 
     LazyColumn(
@@ -105,6 +100,38 @@ fun CultivateScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mod
                 onEnableAuto = { vm.cmdToggleAutoMeditate() },
                 onOpenCave = { vm.openModal(ActiveModal.CAVE) },
                 onNavigate = { tab, sub -> vm.navigateTo(tab, sub) }
+            )
+        }
+
+        // Pixel Cultivator Sanctum (灵台观相)
+        item {
+            val hpRatio = if (maxHp > 0) (s.hp.toFloat() / maxHp.toFloat()).coerceIn(0f, 1f) else 1f
+            val spRatio = if (maxSp > 0) (s.sp.toFloat() / maxSp.toFloat()).coerceIn(0f, 1f) else 1f
+            val nextIsTribulation = nextRealm != null && (s.realm + 1) in GameData.TRIBULATION_REALMS
+            val livePixelState = resolveLivePixelState(
+                transientAction = ui.pixelAction,
+                cultivationStance = ui.cultivationStance,
+                canBreakthrough = canBreakthrough,
+                nextIsTribulation = nextIsTribulation,
+                autoActive = autoActive,
+                hpRatio = hpRatio,
+                spRatio = spRatio,
+                energy = s.exploreEnergy
+            )
+            PixelCultivatorCard(
+                liveState = livePixelState,
+                activeStance = ui.cultivationStance,
+                realm = s.realm,
+                season = s.season,
+                hasWeapon = s.equipped.weapon != null,
+                hasPet = s.activePet != null,
+                hasCompanion = s.activeCompanion != null,
+                sectId = s.sect,
+                hpRatio = hpRatio,
+                spRatio = spRatio,
+                lang = lang,
+                onSelectStance = { vm.setCultivationStance(it) },
+                onTapStage = { vm.cmdMeditate() }
             )
         }
 
@@ -310,28 +337,14 @@ fun CultivateScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mod
                         testTag = "open_formations_btn"
                     )
                     InkActionButton(
-                        text = tr(lang, "灵根详情", "Root Info"),
-                        onClick = { vm.openModal(ActiveModal.ROOT_DETAIL) },
+                        text = tr(lang, "储物袋", "Bag"),
+                        onClick = { vm.openModal(ActiveModal.INVENTORY) },
                         tint = InkColors.Seal,
-                        icon = Icons.Rounded.Flare,
+                        icon = Icons.Rounded.Inventory2,
                         modifier = Modifier.weight(1f),
-                        testTag = "open_root_btn"
+                        testTag = "open_bag_btn"
                     )
                 }
-                Spacer(Modifier.height(8.dp))
-                InkActionButton(
-                    text = if (gearUpgrades.isNotEmpty())
-                        tr(lang, "一键最佳装备 (${gearUpgrades.size}件可升)", "Equip Best Gear (${gearUpgrades.size} upgrades)")
-                    else
-                        tr(lang, "一键最佳装备 (已是最优)", "Equip Best Gear (Optimal)"),
-                    onClick = { vm.cmdEquipBestGear() },
-                    enabled = gearUpgrades.isNotEmpty(),
-                    primary = gearUpgrades.isNotEmpty(),
-                    tint = InkColors.Jade,
-                    icon = Icons.Rounded.Checkroom,
-                    modifier = Modifier.fillMaxWidth(),
-                    testTag = "equip_best_gear_btn"
-                )
                 val syns = StatsCalc.getActiveSynergies(s.activeFormations)
                 if (syns.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
@@ -433,8 +446,8 @@ private fun MilestoneGoalCard(
 
     val goal = when {
         canBreakthrough && nextRealm != null -> GoalSpec(
-            badge = tr(lang, "当前目标", "Goal"),
-            title = tr(lang, "修为已满，可冲击【${nextRealm.name}】", "Ready to break into ${I18n.realmLabel(lang, s.realm + 1, nextRealm.name)}"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【突破任务】修为已满，可冲击【${nextRealm.name}】", "[Breakthrough] Ready to ascend to ${I18n.realmLabel(lang, s.realm + 1, nextRealm.name)}"),
             btnText = tr(lang, "立即突破", "Break"),
             prog = 1f,
             primary = true,
@@ -442,8 +455,8 @@ private fun MilestoneGoalCard(
             action = onBreakthrough
         )
         gearUpgradeCount > 0 -> GoalSpec(
-            badge = tr(lang, "战力提升", "Upgrade"),
-            title = tr(lang, "背包中有 $gearUpgradeCount 件更强的法宝装备", "$gearUpgradeCount better gear piece(s) in bag"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【战力任务】背包中有 $gearUpgradeCount 件更强的法宝装备", "[Gear] $gearUpgradeCount stronger gear piece(s) ready to equip"),
             btnText = tr(lang, "一键换装", "Equip"),
             prog = null,
             primary = true,
@@ -451,8 +464,8 @@ private fun MilestoneGoalCard(
             action = onEquipBest
         )
         s.realm >= 1 && !s.autoMeditate -> GoalSpec(
-            badge = tr(lang, "放置加速", "Idle"),
-            title = tr(lang, "已解锁自动打坐，开启后离线与挂机持续吐纳", "Auto-Meditate unlocked! Toggle it to grow effortlessly"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【挂机任务】开启自动打坐，离线与挂机持续吐纳", "[Idle] Enable Auto-Meditate to grow effortlessly"),
             btnText = tr(lang, "开启挂机", "Enable"),
             prog = null,
             primary = true,
@@ -460,8 +473,8 @@ private fun MilestoneGoalCard(
             action = onEnableAuto
         )
         claimableDecreeCount > 0 -> GoalSpec(
-            badge = tr(lang, "悬赏可领", "Reward"),
-            title = tr(lang, "有 $claimableDecreeCount 项季节悬赏已达成", "$claimableDecreeCount seasonal decree(s) ready to claim"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【悬赏任务】有 $claimableDecreeCount 项季节悬赏已达成可领", "[Decree] $claimableDecreeCount seasonal decree(s) ready to claim"),
             btnText = tr(lang, "去领奖", "Claim"),
             prog = 1f,
             primary = true,
@@ -469,8 +482,8 @@ private fun MilestoneGoalCard(
             action = { onNavigate(MainTab.SECT, 0) }
         )
         claimableAchCount > 0 -> GoalSpec(
-            badge = tr(lang, "成就可领", "Feat"),
-            title = tr(lang, "有 $claimableAchCount 项大道成就待领取灵石", "$claimableAchCount achievement(s) ready to claim"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【成就任务】有 $claimableAchCount 项大道成就待领取灵石", "[Feat] $claimableAchCount achievement(s) ready to claim"),
             btnText = tr(lang, "去领奖", "Claim"),
             prog = 1f,
             primary = true,
@@ -478,8 +491,8 @@ private fun MilestoneGoalCard(
             action = { onNavigate(MainTab.DAO, 1) }
         )
         s.sect == null && s.realm >= 1 -> GoalSpec(
-            badge = tr(lang, "仙途指引", "Next"),
-            title = tr(lang, "择一仙门拜入，解锁秘术、俸禄与宗门大比", "Join a sect for arts, stipends & tournaments"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【宗门任务】择一仙门拜入，解锁秘术、俸禄与大比", "[Sect] Join a sect for arts, stipends & tournaments"),
             btnText = tr(lang, "立即前往", "Go"),
             prog = null,
             primary = false,
@@ -487,8 +500,8 @@ private fun MilestoneGoalCard(
             action = { onNavigate(MainTab.SECT, 0) }
         )
         nextCave != null && s.stones >= nextCave.cost -> GoalSpec(
-            badge = tr(lang, "洞府可升", "Cave"),
-            title = tr(lang, "灵石充足，可升至【${nextCave.name}】提升修炼速度", "Upgrade cave to ${nextCave.name} for faster Qi"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【洞府任务】灵石充足，升至【${nextCave.name}】加速修炼", "[Cave] Upgrade cave to ${nextCave.name} for faster Qi"),
             btnText = tr(lang, "去升级", "Upgrade"),
             prog = 1f,
             primary = false,
@@ -496,8 +509,8 @@ private fun MilestoneGoalCard(
             action = onOpenCave
         )
         s.recipes.isEmpty() && s.realm >= 1 -> GoalSpec(
-            badge = tr(lang, "百艺初探", "Crafts"),
-            title = tr(lang, "前往百艺尝试炼丹或铸器，加速修为成长", "Visit Crafts to brew pills or forge gear"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【百艺任务】前往百艺尝试炼丹或铸器，加速修为成长", "[Crafts] Visit Crafts to brew pills or forge gear"),
             btnText = tr(lang, "前往百艺", "Go"),
             prog = null,
             primary = false,
@@ -505,11 +518,11 @@ private fun MilestoneGoalCard(
             action = { onNavigate(MainTab.CRAFTS, 0) }
         )
         nextRealm != null -> GoalSpec(
-            badge = tr(lang, "当前目标", "Goal"),
+            badge = tr(lang, "任务提示", "Quest"),
             title = tr(
                 lang,
-                "积攒修为突破【${nextRealm.name}】(${s.cult}/${nextRealm.cult})",
-                "Cultivate toward ${I18n.realmLabel(lang, s.realm + 1, nextRealm.name)} (${s.cult}/${nextRealm.cult})"
+                "【修炼任务】积攒修为突破【${nextRealm.name}】(${s.cult}/${nextRealm.cult})",
+                "[Cultivate] Gather Qi for ${I18n.realmLabel(lang, s.realm + 1, nextRealm.name)} (${s.cult}/${nextRealm.cult})"
             ),
             btnText = tr(lang, "去历练", "Explore"),
             prog = progress,
@@ -518,8 +531,8 @@ private fun MilestoneGoalCard(
             action = { onNavigate(MainTab.ADVENTURE, 0) }
         )
         else -> GoalSpec(
-            badge = tr(lang, "大道圆满", "Peak"),
-            title = tr(lang, "已登临绝顶，可前往大道转世重修积攒功德", "Peak reached! Visit Dao to reincarnate for Karma"),
+            badge = tr(lang, "任务提示", "Quest"),
+            title = tr(lang, "【轮回任务】已登临绝顶，前往大道转世重修积攒功德", "[Ascend] Peak reached! Reincarnate at Dao for Karma"),
             btnText = tr(lang, "前往大道", "Go"),
             prog = 1f,
             primary = false,

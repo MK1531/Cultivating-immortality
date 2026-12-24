@@ -75,14 +75,9 @@ fun XiuxianApp(vm: GameViewModel, ui: GameUiState) {
 
     val nextRealm = GameData.REALMS.getOrNull(s.realm + 1)
     val canBreakthrough = nextRealm != null && s.cult >= nextRealm.cult
-    val decreeKey = "${s.year}_${s.season}"
-    val hasClaimableDecree = SectSystems.getSeasonalDecrees(s.year, s.season).any { d ->
-        val prog = if (s.decreeSeasonKey == decreeKey) (s.decreeProgress[d.metric] ?: 0) else 0
-        val claimed = s.decreeSeasonKey == decreeKey && d.id in s.decreeClaimed
-        prog >= d.target && !claimed
-    }
+    val hasClaimableDecree = SectSystems.getClaimableDecrees(s).isNotEmpty()
     val hasClaimableExpedition = s.petExpeditions.any { ex -> ui.nowMs >= ex.endTime }
-    val hasClaimableAch = GameData.ACHIEVEMENTS.any { vm.isAchDone(it.id) && it.id !in s.claimedAchievements }
+    val hasClaimableAch = vm.claimableAchievements().isNotEmpty()
 
     val tabBadges = buildSet {
         if (canBreakthrough) add(MainTab.CULTIVATE)

@@ -23,7 +23,7 @@ fun AchievementsScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = 
     val lang = ui.lang
     var filter by remember { mutableIntStateOf(0) }
     val doneCount = GameData.ACHIEVEMENTS.count { vm.isAchDone(it.id) }
-    val claimableCount = GameData.ACHIEVEMENTS.count { vm.isAchDone(it.id) && it.id !in s.claimedAchievements }
+    val claimableCount = vm.claimableAchievements().size
 
     val filtered = GameData.ACHIEVEMENTS.filter { ach ->
         val done = vm.isAchDone(ach.id)

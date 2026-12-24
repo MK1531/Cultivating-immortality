@@ -192,6 +192,8 @@ object StatsCalc {
         return GameData.PET_TYPES.find { it.id == petId } ?: EVOLVED_PETS[petId]
     }
 
+    fun isEvolvedPet(petId: String): Boolean = petId in EVOLVED_PETS
+
     fun getActiveSynergies(activeFormations: List<String>): List<FormationSynergy> =
         GameData.FORMATION_SYNERGIES.filter { it.requires.first in activeFormations && it.requires.second in activeFormations }
 
@@ -277,7 +279,7 @@ object StatsCalc {
         val sb = ArtifactSets.activeSetBonus(s.equipped)
         val r = GameData.REALMS.getOrElse(s.realm) { GameData.REALMS.first() }
         val hmHp = s.heartMethods.filter { it.bonus == "hp" }.sumOf { it.valAmount }.toInt()
-        var base = (80 + s.bone * 8 + r.hp + s.eqHp + eHp + tw.hp + hwHp + hmHp + (dh?.hpBonus ?: 0)).toDouble()
+        var base = (80 + s.bone * 8 + r.hp + s.eqHp + s.spiritHpBonus + eHp + tw.hp + hwHp + hmHp + (dh?.hpBonus ?: 0)).toDouble()
         fb["hp"]?.let { base *= 1 + it }
         fb["all"]?.let { base *= 1 + it }
         pb["all"]?.let { base *= 1 + it }
@@ -350,6 +352,26 @@ object StatsCalc {
         return (1.0 + s.wit * 0.06 + s.eqEff + hmCult + (fb["cultEff"] ?: 0.0) + (dh?.cultBonus ?: 0.0) + (ax["cultEff"] ?: 0.0) / 100.0 + codex.cultPct + (sb["cult"] ?: 0.0) + hwCult) * karmaCultMult(s) * root.cultMult
     }
 
+    fun calcAlchemyRate(s: GameState): Double {
+        val furnace = FurnaceSystem.getTier(s.furnaceLv)
+        val fb = getFormationBonus(s)
+        val st = getSectTechBonus(s)
+        val rootAlch = RootsData.getRootMeta(s.spiritualRoot).alchemyBonus
+        return 0.70 + s.wit * 0.01 + furnace.qualityBonus * 0.5 +
+            (if (s.sect == "dan") 0.2 else 0.0) +
+            (fb["alchemy"] ?: 0.0) +
+            rootAlch +
+            (if (st?.effect == "alchemy") st.valAmount else 0.0)
+    }
+
+    fun scoreGearItem(id: String?, effType: String, equipLv: Map<String, Int>): Double {
+        if (id == null) return -1.0
+        val def = GameData.ITEM_MAP[id] ?: return -1.0
+        if (def.effect != effType) return -1.0
+        val mult = if (effType == "eff") 1.0 + (equipLv[id] ?: 0) * 0.2 else 1.0 + (equipLv[id] ?: 0) * 0.3
+        return if (effType == "eff") def.valAmount * mult else floor(def.valAmount * mult)
+    }
+
     fun computeEquipBonuses(eq: EquippedSlots, equipLv: Map<String, Int>): Triple<Int, Int, Pair<Int, Double>> {
         var atk = 0; var def = 0; var hp = 0; var eff = 0.0
         eq.weapon?.let { id -> GameData.ITEM_MAP[id]?.let { atk = floor(it.valAmount * (1 + (equipLv[id] ?: 0) * 0.3)).toInt() } }
@@ -362,13 +384,6 @@ object StatsCalc {
     data class BestGearSwap(val slot: String, val itemId: String, val itemName: String, val gain: Double)
 
     fun findBestGearForSlots(s: GameState): List<BestGearSwap> {
-        fun scoreItem(id: String?, effType: String): Double {
-            if (id == null) return -1.0
-            val def = GameData.ITEM_MAP[id] ?: return -1.0
-            if (def.effect != effType) return -1.0
-            val mult = if (effType == "eff") 1.0 + (s.equipLv[id] ?: 0) * 0.2 else 1.0 + (s.equipLv[id] ?: 0) * 0.3
-            return if (effType == "eff") def.valAmount * mult else floor(def.valAmount * mult)
-        }
         val slots = listOf(
             Triple("weapon", "atk", s.equipped.weapon),
             Triple("armor", "def", s.equipped.armor),
@@ -377,12 +392,12 @@ object StatsCalc {
         )
         val swaps = mutableListOf<BestGearSwap>()
         for ((slot, effType, curId) in slots) {
-            val curScore = scoreItem(curId, effType)
+            val curScore = scoreGearItem(curId, effType, s.equipLv)
             var bestId: String? = curId
             var bestScore = curScore
             for (entry in s.inv) {
                 if (entry.qty <= 0) continue
-                val sc = scoreItem(entry.id, effType)
+                val sc = scoreGearItem(entry.id, effType, s.equipLv)
                 if (sc > bestScore + 1e-6) {
                     bestScore = sc
                     bestId = entry.id

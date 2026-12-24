@@ -28,12 +28,7 @@ fun SectScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier
     var showLeaveConfirm by remember { mutableStateOf(false) }
     val curSect = GameData.SECTS.find { it.id == s.sect }
     val decrees = remember(s.year, s.season) { SectSystems.getSeasonalDecrees(s.year, s.season) }
-    val decreeKey = "${s.year}_${s.season}"
-    val claimableDecreeCount = decrees.count { d ->
-        val prog = if (s.decreeSeasonKey == decreeKey) (s.decreeProgress[d.metric] ?: 0) else 0
-        val claimed = s.decreeSeasonKey == decreeKey && d.id in s.decreeClaimed
-        prog >= d.target && !claimed
-    }
+    val claimableDecreeCount = SectSystems.getClaimableDecrees(s).size
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -69,8 +64,8 @@ fun SectScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 decrees.forEach { d ->
-                    val prog = if (s.decreeSeasonKey == decreeKey) (s.decreeProgress[d.metric] ?: 0) else 0
-                    val claimed = s.decreeSeasonKey == decreeKey && d.id in s.decreeClaimed
+                    val prog = SectSystems.decreeProgress(s, d)
+                    val claimed = SectSystems.isDecreeClaimed(s, d)
                     val done = prog >= d.target
                     InkCard(contentPadding = PaddingValues(12.dp), borderColor = if (done && !claimed) InkColors.Bronze else InkColors.Border) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -178,9 +173,10 @@ fun SectScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier
                                 modifier = Modifier.weight(1f)
                             )
                             InkActionButton(
-                                text = tr(lang, "百宗大比", "Tournament"),
+                                text = if (s.sectCompetitionCd > 0) tr(lang, "大比 (${s.sectCompetitionCd})", "Tourney (${s.sectCompetitionCd})") else tr(lang, "百宗大比", "Tournament"),
                                 onClick = { vm.openTournament() },
-                                primary = true,
+                                enabled = s.sectCompetitionCd == 0,
+                                primary = s.sectCompetitionCd == 0,
                                 tint = InkColors.Teal,
                                 icon = Icons.Rounded.EmojiEvents,
                                 modifier = Modifier.weight(1f)
