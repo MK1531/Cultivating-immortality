@@ -55,6 +55,13 @@ fun CompanionsScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mo
                 val tier = CompanionSystem.getBondTier(rel.favor)
                 val accompanying = s.activeCompanion == rel.id
                 val cd = s.dualCultCd[rel.id] ?: 0
+                val passiveText = when (rel.id) {
+                    "feiyu" -> tr(lang, "同行加成：攻击 +3% · 防御 +5%", "Paired: ATK +3% · DEF +5%")
+                    "yaoyi" -> tr(lang, "同行加成：丹药回复 +15%", "Paired: Pill Heal/SP +15%")
+                    "hanli" -> tr(lang, "同行加成：气运 +3", "Paired: Luck +3")
+                    "ziling" -> tr(lang, "同行加成：坊市九折", "Paired: Shop -10%")
+                    else -> null
+                }
                 InkCard(borderColor = if (accompanying) InkColors.Seal else InkColors.Border) {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         VermilionSeal(rel.avatar, size = 38.dp, color = if (accompanying) InkColors.Seal else InkColors.Jade)
@@ -64,6 +71,15 @@ fun CompanionsScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mo
                                 InkBadge(tr(lang, tier.labelZh, tier.labelEn), InkColors.SealTint, InkColors.SealText)
                             }
                             Text(rel.desc, style = MaterialTheme.typography.bodySmall, color = InkColors.InkMuted)
+                            if (passiveText != null) {
+                                Spacer(Modifier.height(3.dp))
+                                InkBadge(
+                                    passiveText,
+                                    if (accompanying) InkColors.JadeSoftBg else InkColors.CardSoft,
+                                    if (accompanying) InkColors.JadeDark else InkColors.InkMuted,
+                                    if (accompanying) InkColors.Jade.copy(0.45f) else InkColors.BorderSoft
+                                )
+                            }
                             Spacer(Modifier.height(4.dp))
                             InkProgressBar(rel.favor / 100f, InkColors.Seal, height = 6.dp)
                             Text(tr(lang, "好感 ${rel.favor}/100 · 双修倍率 ×${tier.cultMult}", "Favor ${rel.favor}/100 · ×${tier.cultMult}"), style = MaterialTheme.typography.labelSmall, color = InkColors.InkFaint)
@@ -88,16 +104,25 @@ fun CompanionsScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mo
                         Spacer(Modifier.height(8.dp))
                         HorizontalDivider(color = InkColors.BorderSoft)
                         Spacer(Modifier.height(6.dp))
-                        val avail = CompanionSystem.GIFTS.filter { g -> g.stoneCost != null || (s.inv.find { it.id == g.id }?.qty ?: 0) > 0 }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            avail.take(4).forEach { g ->
-                                val liked = rel.id in g.likedBy
-                                InkActionButton(
-                                    text = tr(lang, "${g.labelZh}${if (liked) " ★" else ""}", "${g.labelEn}${if (liked) " ★" else ""}"),
-                                    onClick = { vm.giftCompanion(rel.id, g.id) },
-                                    tint = if (liked) InkColors.Seal else InkColors.Bronze,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                        val avail = CompanionSystem.GIFTS
+                            .filter { g -> g.stoneCost != null || (s.inv.find { it.id == g.id }?.qty ?: 0) > 0 }
+                            .sortedByDescending { rel.id in it.likedBy }
+                        if (avail.isEmpty()) {
+                            Text(tr(lang, "暂无可赠送物品", "No gifts available"), style = MaterialTheme.typography.bodySmall, color = InkColors.InkFaint)
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                avail.forEach { g ->
+                                    val liked = rel.id in g.likedBy
+                                    val qty = s.inv.find { it.id == g.id }?.qty
+                                    val qtySuffix = if (g.stoneCost == null && qty != null) " ×$qty" else ""
+                                    val favGain = if (liked) g.likedFavor else g.baseFavor
+                                    InkActionButton(
+                                        text = tr(lang, "${g.labelZh}$qtySuffix (+$favGain${if (liked) " ★偏好" else ""})", "${g.labelEn}$qtySuffix (+$favGain${if (liked) " ★" else ""})"),
+                                        onClick = { vm.giftCompanion(rel.id, g.id) },
+                                        tint = if (liked) InkColors.Seal else InkColors.Bronze,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
                         }
                     }

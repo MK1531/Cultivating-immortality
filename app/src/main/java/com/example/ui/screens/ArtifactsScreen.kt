@@ -2,9 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -72,8 +74,11 @@ fun ArtifactsScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mod
         when (subTab) {
             0 -> items(GameData.ARTIFACT_BLUEPRINTS) { bp ->
                 val canLv = s.artifactLv >= bp.minLevel
-                val canPay = s.stones >= bp.stoneCost && bp.materials.all { (s.inv.find { e -> e.id == it.id }?.qty ?: 0) >= it.qty }
+                val missingMat = bp.materials.firstOrNull { (s.inv.find { e -> e.id == it.id }?.qty ?: 0) < it.qty }
+                val canPay = s.stones >= bp.stoneCost && missingMat == null
                 val matText = bp.materials.joinToString(" · ") { "${GameData.ITEM_MAP[it.id]?.name ?: it.id}×${it.qty}" }
+                val bpSource = CraftSourceGuide.blueprintSource(bp)
+                val matHint = missingMat?.let { CraftSourceGuide.materialSource(it.id) }
                 InkCard(contentPadding = PaddingValues(12.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -84,9 +89,30 @@ fun ArtifactsScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mod
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (canLv && canPay) InkColors.JadeText else InkColors.InkFaint
                             )
+                            Spacer(Modifier.height(3.dp))
+                            if (matHint != null && missingMat != null) {
+                                val mName = GameData.ITEM_MAP[missingMat.id]?.name ?: missingMat.id
+                                Text(
+                                    tr(lang, "缺【$mName】来源：${matHint.textZh}", "Need $mName: ${matHint.textEn}"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkColors.BronzeDark
+                                )
+                            } else {
+                                Text(
+                                    tr(lang, bpSource.textZh, bpSource.textEn),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkColors.InkFaint
+                                )
+                            }
                         }
                         Spacer(Modifier.width(8.dp))
-                        InkActionButton(tr(lang, "锻造", "Forge"), { vm.craftArtifact(bp) }, enabled = canLv && canPay, primary = true, tint = InkColors.Seal)
+                        if (canLv && canPay) {
+                            InkActionButton(tr(lang, "锻造", "Forge"), { vm.craftArtifact(bp) }, primary = true, tint = InkColors.Seal)
+                        } else if (matHint != null && matHint.shortcut != SourceShortcut.NONE) {
+                            InkActionButton(tr(lang, matHint.shortcutZh, matHint.shortcutEn), { vm.openSourceShortcut(matHint.shortcut) }, tint = InkColors.Bronze)
+                        } else {
+                            InkActionButton(tr(lang, "锻造", "Forge"), { vm.craftArtifact(bp) }, enabled = false, tint = InkColors.Seal)
+                        }
                     }
                 }
             }
@@ -131,8 +157,11 @@ fun ArtifactsScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mod
                         InkCard {
                             Text(tr(lang, "选择装备洗炼词条", "Select Gear to Reforge"), style = MaterialTheme.typography.titleSmall, color = InkColors.Ink)
                             Spacer(Modifier.height(6.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                allGear.take(4).forEach { id ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                allGear.forEach { id ->
                                     val sel = id == activeId
                                     FilterChip(
                                         selected = sel,
@@ -210,12 +239,22 @@ fun ArtifactsScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mod
                 }
                 items(ArtifactSets.HEAVENLY_WEAPONS) { w ->
                     val forged = w.id in s.heavenlyWeapons
+                    val missingOre = w.materials.firstOrNull { (s.inv.find { e -> e.id == it.id }?.qty ?: 0) < it.qty }
+                    val matHint = missingOre?.let { CraftSourceGuide.materialSource(it.id) }
                     InkCard(borderColor = if (forged) InkColors.Bronze else InkColors.Border) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(tr(lang, w.nameZh, w.nameEn), style = MaterialTheme.typography.titleSmall, color = InkColors.BronzeDark)
                                 Text(tr(lang, w.descZh, w.descEn), style = MaterialTheme.typography.bodySmall, color = InkColors.InkMuted)
                                 Text("ATK+${w.atkBonus} DEF+${w.defBonus} HP+${w.hpBonus} Cult+${(w.cultPct * 100).toInt()}%", style = MaterialTheme.typography.labelSmall, color = InkColors.JadeText)
+                                if (!forged && missingOre != null && matHint != null) {
+                                    val oreName = GameData.ITEM_MAP[missingOre.id]?.name ?: missingOre.id
+                                    Text(
+                                        tr(lang, "缺【$oreName】· ${matHint.textZh}", "Need $oreName · ${matHint.textEn}"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = InkColors.BronzeDark
+                                    )
+                                }
                             }
                             Spacer(Modifier.width(8.dp))
                             if (forged) InkBadge(tr(lang, "已铭魂", "Forged"), InkColors.BronzeSoftBg, InkColors.BronzeDark, InkColors.Bronze)

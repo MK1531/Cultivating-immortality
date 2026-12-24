@@ -28,6 +28,7 @@ import com.example.ui.theme.InkColors
 import com.example.ui.theme.SerifDisplayFamily
 import kotlin.math.abs
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdventureScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier) {
     val s = ui.game
@@ -129,6 +130,31 @@ fun AdventureScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Mod
                                 tint = InkColors.Jade
                             )
                         }
+                        if (z.loot.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                z.loot.take(5).forEach { lt ->
+                                    InkBadge(
+                                        text = I18n.itemName(lang, lt.id, lt.name),
+                                        containerColor = InkColors.CardSoft,
+                                        contentColor = InkColors.InkMuted,
+                                        borderColor = InkColors.BorderSoft
+                                    )
+                                }
+                                if (z.loot.size > 5) {
+                                    InkBadge(
+                                        text = "+${z.loot.size - 5}",
+                                        containerColor = InkColors.CardSoft,
+                                        contentColor = InkColors.InkFaint,
+                                        borderColor = InkColors.BorderSoft
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -229,16 +255,32 @@ private fun BattlePanel(ui: GameUiState, vm: GameViewModel) {
     val usablePills = listOf("herb", "herb_adv", "herb_spirit", "pill_spirit", "pill_qi", "pill_life")
         .filter { (s.inv.find { e -> e.id == it }?.qty ?: 0) > 0 }
 
+    val myPower = StatsCalc.calcAtk(s) * 2 + StatsCalc.calcDef(s) + maxHp / 10
+    val foePower = b.atk * 2 + b.def + b.maxHp / 10
+    val threatLabel = when {
+        myPower >= foePower * 1.4 -> tr(lang, "稳胜", "Easy") to InkColors.JadeText
+        myPower >= foePower * 0.9 -> tr(lang, "势均", "Even") to InkColors.BronzeDark
+        else -> tr(lang, "险战", "Risky") to InkColors.SealText
+    }
+
     InkCard(borderColor = InkColors.Seal, borderWidth = 1.5.dp, containerColor = InkColors.CardBg) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.weight(1f)) {
                 VermilionSeal(if (b.isBoss) "王" else "战", size = 34.dp, color = InkColors.Seal)
                 Column {
-                    Text(b.name, style = MaterialTheme.typography.titleMedium, color = InkColors.SealText)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(b.name, style = MaterialTheme.typography.titleMedium, color = InkColors.SealText)
+                        InkBadge(threatLabel.first, threatLabel.second.copy(alpha = 0.12f), threatLabel.second, threatLabel.second.copy(alpha = 0.35f))
+                    }
                     Text(tr(lang, "第 ${b.round} 回合 · 攻 ${b.atk} 防 ${b.def}", "Round ${b.round} · ATK ${b.atk} DEF ${b.def}"), style = MaterialTheme.typography.labelSmall, color = InkColors.InkMuted)
                 }
             }
-            InkBadge("${b.hp} / ${b.maxHp}", InkColors.SealTint, InkColors.SealText, InkColors.Seal)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (b.shieldTurns > 0) {
+                    InkBadge(tr(lang, "护 ${b.shieldTurns}", "Shield ${b.shieldTurns}"), InkColors.TealTint, InkColors.Teal, InkColors.Teal.copy(0.45f))
+                }
+                InkBadge("${b.hp} / ${b.maxHp}", InkColors.SealTint, InkColors.SealText, InkColors.Seal)
+            }
         }
         Spacer(Modifier.height(8.dp))
         InkProgressBar(progress = b.hp.toFloat() / b.maxHp.coerceAtLeast(1), color = InkColors.Seal, height = 10.dp)
@@ -283,8 +325,41 @@ private fun BattlePanel(ui: GameUiState, vm: GameViewModel) {
         Spacer(Modifier.height(10.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             InkActionButton(tr(lang, "普攻", "Attack"), { vm.cmdBattleAction("attack") }, primary = true, tint = InkColors.Seal, modifier = Modifier.weight(1f), testTag = "battle_attack_btn")
-            InkActionButton(if (ui.autoBattle) tr(lang, "自动:开", "Auto:ON") else tr(lang, "自动", "Auto"), { vm.cmdToggleAutoBattle() }, primary = ui.autoBattle, tint = InkColors.Jade, modifier = Modifier.weight(0.8f))
+            InkActionButton(if (ui.autoBattle) tr(lang, "自动:开", "Auto:ON") else tr(lang, "自动", "Auto"), { vm.cmdToggleAutoBattle() }, primary = ui.autoBattle, tint = InkColors.Jade, modifier = Modifier.weight(0.8f), testTag = "battle_auto_btn")
             InkActionButton(tr(lang, "遁逃", "Flee"), { vm.cmdFleeBattle() }, tint = InkColors.InkMuted, modifier = Modifier.weight(0.7f))
+        }
+        Spacer(Modifier.height(4.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FilterChip(
+                selected = ui.autoSkill,
+                onClick = { vm.cmdToggleAutoSkill() },
+                label = { Text(tr(lang, "智能技能", "Auto Skill"), maxLines = 1) },
+                leadingIcon = {
+                    Icon(
+                        if (ui.autoSkill) Icons.Rounded.AutoFixHigh else Icons.Rounded.DoNotDisturbOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("battle_auto_skill_chip")
+            )
+            FilterChip(
+                selected = ui.autoPotion,
+                onClick = { vm.cmdToggleAutoPotion() },
+                label = { Text(tr(lang, "自动喝药", "Auto Pill"), maxLines = 1) },
+                leadingIcon = {
+                    Icon(
+                        if (ui.autoPotion) Icons.Rounded.LocalHospital else Icons.Rounded.DoNotDisturbOn,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("battle_auto_pill_chip")
+            )
         }
 
         val unlockedSkills = GameData.SKILLS.filter { s.realm >= it.minRealm }.take(4)
@@ -332,6 +407,12 @@ private fun SecretRealmGridCard(
             Text(tr(lang, "残图第 ${grid.floor} 层", "Sanctum Floor ${grid.floor}"), style = MaterialTheme.typography.titleMedium, color = InkColors.Teal)
             InkBadge(tr(lang, "战利：${grid.haulStones}石", "Haul: ${grid.haulStones}"), InkColors.BronzeSoftBg, InkColors.BronzeDark, InkColors.Bronze)
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            tr(lang, "道=我 · 雾=未探 · 宝=宝箱 · 泉=灵泉 · 妖=妖傀 · 阶=下层", "Click adjacent lit tiles: 宝=Chest · 泉=Shrine · 妖=Foe · 阶=Exit"),
+            style = MaterialTheme.typography.labelSmall,
+            color = InkColors.InkFaint
+        )
         grid.statusMessage?.let {
             Spacer(Modifier.height(4.dp))
             Text(it, style = MaterialTheme.typography.bodySmall, color = InkColors.JadeText)

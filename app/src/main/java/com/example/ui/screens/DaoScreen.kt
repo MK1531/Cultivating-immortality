@@ -180,12 +180,44 @@ fun DaoScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier)
             item { SectionHeading(tr(lang, "结局图鉴 (永久加成)", "Endings Codex")) }
             items(StoryData.ENDINGS.values.toList()) { end ->
                 val unl = end.id in s.unlockedEndings
+                val al = s.storyAlignment
+                val totalChoices = al.righteous + al.demonic + al.free
+                val mx = maxOf(al.righteous, al.demonic, al.free)
+                val mn = minOf(al.righteous, al.demonic, al.free)
+                val condHint = when (end.id) {
+                    "righteous_immortal" -> tr(
+                        lang,
+                        "条件：完成全部主线抉择且【正道】倾向最高（当前 正${al.righteous} / 魔${al.demonic} / 逍${al.free}）",
+                        "Unlock: Complete all chapters with highest Righteous (R:${al.righteous} D:${al.demonic} F:${al.free})"
+                    )
+                    "demonic_sovereign" -> tr(
+                        lang,
+                        "条件：完成全部主线抉择且【魔道】倾向最高（当前 魔${al.demonic} / 正${al.righteous} / 逍${al.free}）",
+                        "Unlock: Complete all chapters with highest Demonic (D:${al.demonic} R:${al.righteous} F:${al.free})"
+                    )
+                    "free_wanderer" -> tr(
+                        lang,
+                        "条件：完成全部主线抉择且【逍遥】倾向最高（当前 逍${al.free} / 正${al.righteous} / 魔${al.demonic}）",
+                        "Unlock: Complete all chapters with highest Free (F:${al.free} R:${al.righteous} D:${al.demonic})"
+                    )
+                    else -> tr(
+                        lang,
+                        "条件：完成全部 ${StoryData.CHAPTERS.size} 章抉择且三道差值 ≤1（进度 $totalChoices/${StoryData.CHAPTERS.size}，当前差值 ${mx - mn}）",
+                        "Unlock: All ${StoryData.CHAPTERS.size} chapters with path gap ≤1 ($totalChoices/${StoryData.CHAPTERS.size}, gap ${mx - mn})"
+                    )
+                }
                 InkCard(contentPadding = PaddingValues(12.dp), borderColor = if (unl) InkColors.Bronze else InkColors.BorderSoft, containerColor = if (unl) InkColors.CardBg else InkColors.CardSoft) {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         VermilionSeal(tr(lang, end.sealZh, end.sealEn), size = 34.dp, color = if (unl) InkColors.BronzeDark else InkColors.InkDisabled, filled = unl)
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(tr(lang, end.titleZh, end.titleEn), style = MaterialTheme.typography.titleSmall, color = if (unl) InkColors.Ink else InkColors.InkDisabled)
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(tr(lang, end.titleZh, end.titleEn), style = MaterialTheme.typography.titleSmall, color = if (unl) InkColors.Ink else InkColors.InkDisabled)
+                                if (unl) InkBadge(tr(lang, "已达成", "Unlocked"), InkColors.BronzeSoftBg, InkColors.BronzeDark, InkColors.Bronze)
+                            }
                             Text(tr(lang, end.codexBonus.labelZh, end.codexBonus.labelEn), style = MaterialTheme.typography.labelSmall, color = if (unl) InkColors.BronzeDark else InkColors.InkFaint)
+                            if (!unl) {
+                                Text(condHint, style = MaterialTheme.typography.labelSmall, color = InkColors.Teal)
+                            }
                         }
                     }
                 }

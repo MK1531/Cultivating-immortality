@@ -51,4 +51,16 @@ class SaveRepository(context: Context) {
     fun saveMuted(muted: Boolean) {
         prefs.edit().putBoolean("xiuxian_muted", muted).apply()
     }
+
+    fun loadDarkMode(): Boolean = prefs.getBoolean("xiuxian_dark_mode", false)
+
+    fun saveDarkMode(dark: Boolean) {
+        prefs.edit().putBoolean("xiuxian_dark_mode", dark).apply()
+    }
+
+    fun loadHaptics(): Boolean = prefs.getBoolean("xiuxian_haptics", true)
+
+    fun saveHaptics(enabled: Boolean) {
+        prefs.edit().putBoolean("xiuxian_haptics", enabled).apply()
+    }
 }

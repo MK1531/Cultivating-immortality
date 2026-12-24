@@ -1,11 +1,6 @@
 package com.example
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
-import android.os.Build
 import android.os.Bundle
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -18,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -30,17 +26,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.game.*
@@ -56,14 +45,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
         setContent {
-            XiuxianTheme {
-                XiuxianApp()
+            val vm: GameViewModel = viewModel()
+            val ui by vm.ui.collectAsStateWithLifecycle()
+            XiuxianTheme(darkMode = ui.isDarkMode) {
+                XiuxianApp(vm = vm, ui = ui)
             }
         }
     }
@@ -73,59 +59,47 @@ private data class TabMeta(val tab: MainTab, val zh: String, val en: String, val
 
 private val ALL_TABS = listOf(
     TabMeta(MainTab.CULTIVATE, "修炼", "Cultivate", Icons.Rounded.SelfImprovement),
-    TabMeta(MainTab.SECT, "宗门", "Sect", Icons.Rounded.AccountBalance),
-    TabMeta(MainTab.ALCHEMY, "炼丹", "Alchemy", Icons.Rounded.LocalFireDepartment),
-    TabMeta(MainTab.ARTIFACTS, "炼器", "Forge", Icons.Rounded.Construction),
     TabMeta(MainTab.ADVENTURE, "历练", "Realm", Icons.Rounded.Explore),
-    TabMeta(MainTab.DAO, "大道", "Dao", Icons.Rounded.AutoAwesome),
-    TabMeta(MainTab.COMPANIONS, "仙友", "Bonds", Icons.Rounded.Groups),
-    TabMeta(MainTab.ACHIEVEMENTS, "成就", "Feats", Icons.Rounded.EmojiEvents)
+    TabMeta(MainTab.CRAFTS, "百艺", "Crafts", Icons.Rounded.Construction),
+    TabMeta(MainTab.SECT, "宗门", "Sect", Icons.Rounded.AccountBalance),
+    TabMeta(MainTab.DAO, "大道", "Dao", Icons.Rounded.AutoAwesome)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun XiuxianApp(vm: GameViewModel = viewModel()) {
-    val ui by vm.ui.collectAsStateWithLifecycle()
+fun XiuxianApp(vm: GameViewModel, ui: GameUiState) {
     val lang = ui.lang
     val s = ui.game
     var showLogSheet by remember { mutableStateOf(false) }
     var showSettingsMenu by remember { mutableStateOf(false) }
+
+    val nextRealm = GameData.REALMS.getOrNull(s.realm + 1)
+    val canBreakthrough = nextRealm != null && s.cult >= nextRealm.cult
+    val decreeKey = "${s.year}_${s.season}"
+    val hasClaimableDecree = SectSystems.getSeasonalDecrees(s.year, s.season).any { d ->
+        val prog = if (s.decreeSeasonKey == decreeKey) (s.decreeProgress[d.metric] ?: 0) else 0
+        val claimed = s.decreeSeasonKey == decreeKey && d.id in s.decreeClaimed
+        prog >= d.target && !claimed
+    }
+    val hasClaimableExpedition = s.petExpeditions.any { ex -> ui.nowMs >= ex.endTime }
+    val hasClaimableAch = GameData.ACHIEVEMENTS.any { vm.isAchDone(it.id) && it.id !in s.claimedAchievements }
+
+    val tabBadges = buildSet {
+        if (canBreakthrough) add(MainTab.CULTIVATE)
+        if (ui.activeBattle != null) add(MainTab.ADVENTURE)
+        if (hasClaimableDecree || hasClaimableExpedition) add(MainTab.SECT)
+        if (hasClaimableAch) add(MainTab.DAO)
+    }
 
     if (ui.showTitle) {
         TitleScreen(
             ui = ui,
             onStart = { vm.startGame() },
             onToggleLang = { vm.toggleLang() },
-            onToggleMute = { vm.toggleMute() }
+            onToggleMute = { vm.toggleMute() },
+            onToggleTheme = { vm.toggleDarkMode() }
         )
         return
-    }
-
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(context, lifecycleOwner) {
-        val activity = context.findActivity()
-        val window = activity?.window
-        val applyStatusBarMode = {
-            if (window != null) {
-                WindowCompat.setDecorFitsSystemWindows(window, false)
-                val controller = WindowInsetsControllerCompat(window, window.decorView)
-                controller.isAppearanceLightStatusBars = true
-                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.statusBars())
-            }
-        }
-        applyStatusBarMode()
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) applyStatusBarMode()
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            if (window != null) {
-                WindowInsetsControllerCompat(window, window.decorView).show(WindowInsetsCompat.Type.statusBars())
-            }
-        }
     }
 
     BoxWithConstraints(
@@ -138,7 +112,7 @@ fun XiuxianApp(vm: GameViewModel = viewModel()) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = InkColors.ParchmentBg,
-            contentWindowInsets = WindowInsets.safeDrawing,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 TopStatusHeader(
                     ui = ui,
@@ -153,6 +127,7 @@ fun XiuxianApp(vm: GameViewModel = viewModel()) {
                     BottomTabBar(
                         activeTab = ui.activeTab,
                         lang = lang,
+                        badgeTabs = tabBadges,
                         onSelect = { vm.selectTab(it) }
                     )
                 }
@@ -170,16 +145,34 @@ fun XiuxianApp(vm: GameViewModel = viewModel()) {
                         modifier = Modifier.fillMaxHeight()
                     ) {
                         Column(
-                            modifier = Modifier.width(86.dp).padding(vertical = 8.dp),
+                            modifier = Modifier
+                                .width(86.dp)
+                                .navigationBarsPadding()
+                                .displayCutoutPadding()
+                                .padding(vertical = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             ALL_TABS.forEach { tm ->
                                 val active = ui.activeTab == tm.tab
+                                val hasDot = tm.tab in tabBadges
                                 NavigationRailItem(
                                     selected = active,
                                     onClick = { vm.selectTab(tm.tab) },
-                                    icon = { Icon(tm.icon, contentDescription = tr(lang, tm.zh, tm.en)) },
+                                    icon = {
+                                        Box {
+                                            Icon(tm.icon, contentDescription = tr(lang, tm.zh, tm.en))
+                                            if (hasDot) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(InkColors.Seal)
+                                                )
+                                            }
+                                        }
+                                    },
                                     label = { Text(tr(lang, tm.zh, tm.en), maxLines = 1, style = MaterialTheme.typography.labelSmall) },
                                     colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = InkColors.SealText,
@@ -202,13 +195,53 @@ fun XiuxianApp(vm: GameViewModel = viewModel()) {
 
                     when (ui.activeTab) {
                         MainTab.CULTIVATE -> CultivateScreen(ui, vm, contentMod)
-                        MainTab.SECT -> SectScreen(ui, vm, contentMod)
-                        MainTab.ALCHEMY -> AlchemyScreen(ui, vm, contentMod)
-                        MainTab.ARTIFACTS -> ArtifactsScreen(ui, vm, contentMod)
                         MainTab.ADVENTURE -> AdventureScreen(ui, vm, contentMod)
-                        MainTab.DAO -> DaoScreen(ui, vm, contentMod)
-                        MainTab.COMPANIONS -> CompanionsScreen(ui, vm, contentMod)
-                        MainTab.ACHIEVEMENTS -> AchievementsScreen(ui, vm, contentMod)
+                        MainTab.CRAFTS -> Column(modifier = contentMod) {
+                            SubTabRow(
+                                labels = listOf(tr(lang, "炼丹", "Alchemy"), tr(lang, "炼器", "Forge")),
+                                selectedIndex = ui.craftsSubTab,
+                                onSelect = { vm.setCraftsSubTab(it) },
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                testTagPrefix = "crafts_hub_tab"
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (ui.craftsSubTab == 0) AlchemyScreen(ui, vm, Modifier.fillMaxSize())
+                                else ArtifactsScreen(ui, vm, Modifier.fillMaxSize())
+                            }
+                        }
+                        MainTab.SECT -> Column(modifier = contentMod) {
+                            val sectDots = buildSet {
+                                if (hasClaimableDecree) add(0)
+                                if (hasClaimableExpedition) add(1)
+                            }
+                            SubTabRow(
+                                labels = listOf(tr(lang, "宗门", "Sect"), tr(lang, "仙友", "Bonds")),
+                                selectedIndex = ui.sectSubTab,
+                                onSelect = { vm.setSectSubTab(it) },
+                                badgeDots = sectDots,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                testTagPrefix = "sect_hub_tab"
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (ui.sectSubTab == 0) SectScreen(ui, vm, Modifier.fillMaxSize())
+                                else CompanionsScreen(ui, vm, Modifier.fillMaxSize())
+                            }
+                        }
+                        MainTab.DAO -> Column(modifier = contentMod) {
+                            val daoDots = if (hasClaimableAch) setOf(1) else emptySet()
+                            SubTabRow(
+                                labels = listOf(tr(lang, "大道", "Dao"), tr(lang, "成就", "Feats")),
+                                selectedIndex = ui.daoSubTab,
+                                onSelect = { vm.setDaoSubTab(it) },
+                                badgeDots = daoDots,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                testTagPrefix = "dao_hub_tab"
+                            )
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (ui.daoSubTab == 0) DaoScreen(ui, vm, Modifier.fillMaxSize())
+                                else AchievementsScreen(ui, vm, Modifier.fillMaxSize())
+                            }
+                        }
                     }
 
                     FloatPopupOverlay(floats = ui.floats, modifier = Modifier.align(Alignment.TopCenter))
@@ -287,7 +320,7 @@ private fun TopStatusHeader(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+                .statusBarsPadding()
                 .padding(horizontal = 10.dp, vertical = 6.dp)
         ) {
             Row(
@@ -298,9 +331,19 @@ private fun TopStatusHeader(
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    VermilionSeal(rootMeta.sealChar, size = 30.dp, color = InkColors.Seal, modifier = Modifier.clickable { vm.openModal(ActiveModal.ROOT_DETAIL) })
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .testTag("header_root_seal_btn")
+                            .clickable { vm.openModal(ActiveModal.ROOT_DETAIL) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        VermilionSeal(rootMeta.sealChar, size = 32.dp, color = InkColors.Seal)
+                    }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = I18n.realmLabel(lang, s.realm, realm.name),
@@ -334,6 +377,11 @@ private fun TopStatusHeader(
                         }
                         DropdownMenu(expanded = showSettingsMenu, onDismissRequest = { onToggleSettings(false) }, containerColor = InkColors.CardBg) {
                             DropdownMenuItem(
+                                text = { Text(if (ui.isDarkMode) tr(lang, "宣纸昼境", "Day Paper Theme") else tr(lang, "玄墨夜境", "Night Ink Theme")) },
+                                leadingIcon = { Icon(if (ui.isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, contentDescription = null) },
+                                onClick = { vm.toggleDarkMode(); onToggleSettings(false) }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(if (lang == Lang.ZH) "English" else "中文") },
                                 leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null) },
                                 onClick = { vm.toggleLang(); onToggleSettings(false) }
@@ -342,6 +390,11 @@ private fun TopStatusHeader(
                                 text = { Text(if (ui.isMuted) tr(lang, "开启音效", "Unmute") else tr(lang, "静音", "Mute")) },
                                 leadingIcon = { Icon(if (ui.isMuted) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff, contentDescription = null) },
                                 onClick = { vm.toggleMute(); onToggleSettings(false) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (ui.isHapticsEnabled) tr(lang, "震动反馈：开", "Haptics: ON") else tr(lang, "震动反馈：关", "Haptics: OFF")) },
+                                leadingIcon = { Icon(Icons.Rounded.Vibration, contentDescription = null) },
+                                onClick = { vm.toggleHaptics(); onToggleSettings(false) }
                             )
                             DropdownMenuItem(
                                 text = { Text(if (ui.ambientEnabled) tr(lang, "关闭古琴背景音", "Ambient OFF") else tr(lang, "古琴背景音", "Ambient ON")) },
@@ -379,55 +432,76 @@ private fun TopStatusHeader(
 }
 
 @Composable
-private fun BottomTabBar(activeTab: MainTab, lang: Lang, onSelect: (MainTab) -> Unit) {
+private fun BottomTabBar(
+    activeTab: MainTab,
+    lang: Lang,
+    badgeTabs: Set<MainTab>,
+    onSelect: (MainTab) -> Unit
+) {
     Surface(
         color = InkColors.ParchmentSlate,
         border = BorderStroke(1.dp, InkColors.BorderSoft),
+        shadowElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 6.dp, vertical = 4.dp),
+                .padding(horizontal = 6.dp, vertical = 5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             ALL_TABS.forEach { tm ->
                 val active = activeTab == tm.tab
+                val hasDot = tm.tab in badgeTabs
                 Column(
                     modifier = Modifier
-                        .widthIn(min = 60.dp)
-                        .heightIn(min = 52.dp)
+                        .weight(1f)
+                        .heightIn(min = 54.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (active) InkColors.CardBg else InkColors.ParchmentSlate)
                         .testTag("nav_tab_${tm.tab.name.lowercase()}")
                         .clickable { onSelect(tm.tab) }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 4.dp, vertical = 5.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(
-                        tm.icon,
-                        contentDescription = tr(lang, tm.zh, tm.en),
-                        tint = if (active) InkColors.Seal else InkColors.InkMuted,
-                        modifier = Modifier.size(20.dp)
+                    Box(
+                        modifier = Modifier
+                            .width(20.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (active) InkColors.Seal else InkColors.ParchmentSlate)
                     )
+                    Spacer(Modifier.height(3.dp))
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            tm.icon,
+                            contentDescription = tr(lang, tm.zh, tm.en),
+                            tint = if (active) InkColors.Seal else InkColors.InkMuted,
+                            modifier = Modifier.size(21.dp)
+                        )
+                        if (hasDot) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .offset(x = 5.dp, y = (-2).dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(InkColors.Seal)
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = tr(lang, tm.zh, tm.en),
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = if (active) FontWeight.Bold else FontWeight.Medium),
                         color = if (active) InkColors.SealText else InkColors.InkMuted,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

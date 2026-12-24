@@ -10,7 +10,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -41,7 +43,8 @@ fun TitleScreen(
     ui: GameUiState,
     onStart: () -> Unit,
     onToggleLang: () -> Unit,
-    onToggleMute: () -> Unit
+    onToggleMute: () -> Unit,
+    onToggleTheme: () -> Unit
 ) {
     val lang = ui.lang
     val s = ui.game
@@ -79,7 +82,7 @@ fun TitleScreen(
                 )
         )
 
-        // Corner audio / language controls
+        // Corner theme / language / audio controls
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -88,6 +91,16 @@ fun TitleScreen(
             horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(
+                onClick = onToggleTheme,
+                modifier = Modifier.testTag("title_theme_btn")
+            ) {
+                Icon(
+                    if (ui.isDarkMode) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                    contentDescription = tr(lang, "切换昼夜主题", "Toggle Theme"),
+                    tint = InkColors.InkStrong
+                )
+            }
             IconButton(
                 onClick = onToggleLang,
                 modifier = Modifier.testTag("title_lang_btn")
@@ -160,8 +173,13 @@ fun TitleScreen(
 
             if (hasProgress) {
                 Surface(
+                    modifier = Modifier.classicalCorners(
+                        color = InkColors.CornerGold.copy(alpha = 0.65f),
+                        cornerLength = 9.dp,
+                        inset = 4.dp
+                    ),
                     shape = RoundedCornerShape(12.dp),
-                    color = InkColors.CardBg.copy(alpha = 0.88f),
+                    color = InkColors.CardBg.copy(alpha = 0.90f),
                     border = BorderStroke(1.dp, InkColors.BorderStrong)
                 ) {
                     Row(

@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Refresh
@@ -80,6 +81,11 @@ fun InventoryModal(ui: GameUiState, vm: GameViewModel) {
     val s = ui.game
     val lang = ui.lang
     var filter by remember { mutableIntStateOf(0) }
+    var pendingBulk by remember { mutableStateOf<Triple<GameViewModel.BulkSellPreview, String, String>?>(null) }
+    val equippedIds = ArtifactSets.equippedIds(s.equipped)
+    val surplusGear = vm.previewSellSurplusGear(s)
+    val learnedScrolls = vm.previewSellLearnedScrolls(s)
+
     val filtered = s.inv.filter { entry ->
         val d = GameData.ITEM_MAP[entry.id] ?: return@filter false
         when (filter) {
@@ -91,6 +97,7 @@ fun InventoryModal(ui: GameUiState, vm: GameViewModel) {
     }
 
     InkModalShell(tr(lang, "储物乾坤袋", "Inventory"), onDismiss = { vm.closeModal() }) {
+        val gearSwaps = StatsCalc.findBestGearForSlots(s)
         // Equipped summary strip
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(
@@ -103,7 +110,46 @@ fun InventoryModal(ui: GameUiState, vm: GameViewModel) {
                 StatMiniChip(lbl, name.take(4), if (id != null) InkColors.JadeText else InkColors.InkFaint, Modifier.weight(1f))
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
+        InkActionButton(
+            text = if (gearSwaps.isNotEmpty())
+                tr(lang, "一键换装 (提升 ${gearSwaps.size} 处)", "Equip Best (${gearSwaps.size} upgrades)")
+            else
+                tr(lang, "已穿戴最优装备", "Optimal Gear Equipped"),
+            onClick = { vm.cmdEquipBestGear() },
+            enabled = gearSwaps.isNotEmpty(),
+            primary = gearSwaps.isNotEmpty(),
+            tint = InkColors.Jade,
+            icon = Icons.Rounded.Checkroom,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "inv_equip_best_btn"
+        )
+        Spacer(Modifier.height(6.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            InkActionButton(
+                text = if (surplusGear.totalQty > 0)
+                    tr(lang, "售闲置旧装 (${surplusGear.totalQty})", "Sell Old Gear (${surplusGear.totalQty})")
+                else
+                    tr(lang, "无闲置旧装", "No Old Gear"),
+                onClick = { pendingBulk = Triple(surplusGear, "闲置旧装备", "old gear") },
+                enabled = surplusGear.totalQty > 0,
+                tint = InkColors.Bronze,
+                modifier = Modifier.weight(1f),
+                testTag = "inv_bulk_sell_gear_btn"
+            )
+            InkActionButton(
+                text = if (learnedScrolls.totalQty > 0)
+                    tr(lang, "售已学卷轴 (${learnedScrolls.totalQty})", "Sell Learned (${learnedScrolls.totalQty})")
+                else
+                    tr(lang, "无重复卷轴", "No Extra Scrolls"),
+                onClick = { pendingBulk = Triple(learnedScrolls, "已学卷轴", "learned scrolls") },
+                enabled = learnedScrolls.totalQty > 0,
+                tint = InkColors.BronzeDark,
+                modifier = Modifier.weight(1f),
+                testTag = "inv_bulk_sell_scrolls_btn"
+            )
+        }
+        Spacer(Modifier.height(8.dp))
         SubTabRow(
             labels = listOf(tr(lang, "全部", "All"), tr(lang, "装备", "Gear"), tr(lang, "丹药", "Pills"), tr(lang, "材料", "Mats")),
             selectedIndex = filter,
@@ -120,24 +166,92 @@ fun InventoryModal(ui: GameUiState, vm: GameViewModel) {
                 items(filtered, key = { it.id }) { entry ->
                     val def = GameData.ITEM_MAP[entry.id] ?: return@items
                     val isGear = def.effect in listOf("atk", "def", "hp", "eff")
-                    val usable = isGear || def.effect !in listOf("mat")
+                    val isEquipped = entry.id in equippedIds
+                    val sellableQty = if (isEquipped) (entry.qty - 1).coerceAtLeast(0) else entry.qty
+                    val usable = isGear || def.effect in listOf(
+                        "cult", "heal", "fullHeal", "spHeal", "spBoost", "energy",
+                        "btBoost", "bone", "luck", "dao", "recipe", "blueprint", "hm"
+                    )
+                    val hintBadge = when {
+                        isEquipped -> tr(lang, "穿戴中", "Equipped")
+                        def.effect == "petFood" -> tr(lang, "灵宠页喂养", "Feed Pet")
+                        def.effect == "enchant" -> tr(lang, "炼器页附魔", "Enchant")
+                        def.effect == "trib" -> tr(lang, "渡劫时使用", "Tribulation")
+                        else -> null
+                    }
                     InkCard(contentPadding = PaddingValues(10.dp)) {
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("${I18n.itemName(lang, entry.id, def.name)} ×${entry.qty}", style = MaterialTheme.typography.titleSmall, color = InkColors.Ink)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${I18n.itemName(lang, entry.id, def.name)} ×${entry.qty}", style = MaterialTheme.typography.titleSmall, color = InkColors.Ink)
+                                    if (hintBadge != null) InkBadge(
+                                        hintBadge,
+                                        if (isEquipped) InkColors.JadeSoftBg else InkColors.BronzeSoftBg,
+                                        if (isEquipped) InkColors.JadeDark else InkColors.BronzeDark,
+                                        if (isEquipped) InkColors.Jade.copy(0.4f) else InkColors.Bronze.copy(0.4f)
+                                    )
+                                }
                                 Text(I18n.itemDesc(lang, entry.id, def.desc), style = MaterialTheme.typography.bodySmall, color = InkColors.InkMuted)
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                if (usable) {
-                                    InkActionButton(if (isGear) tr(lang, "装备", "Equip") else tr(lang, "使用", "Use"), { vm.useOrEquipItem(entry.id) }, primary = true, tint = InkColors.Jade)
+                            Spacer(Modifier.width(6.dp))
+                            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (usable && !isEquipped) {
+                                        InkActionButton(if (isGear) tr(lang, "装备", "Equip") else tr(lang, "使用", "Use"), { vm.useOrEquipItem(entry.id) }, primary = true, tint = InkColors.Jade)
+                                    }
+                                    if (sellableQty > 0) {
+                                        InkActionButton(tr(lang, "售", "Sell"), { vm.sellItem(entry.id, 1) }, tint = InkColors.Bronze)
+                                    }
                                 }
-                                InkActionButton(tr(lang, "售", "Sell"), { vm.sellItem(entry.id, 1) }, tint = InkColors.Bronze)
+                                if (sellableQty >= 2) {
+                                    TextButton(
+                                        onClick = { vm.sellItem(entry.id, sellableQty) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(tr(lang, "全售 ($sellableQty)", "All ($sellableQty)"), color = InkColors.BronzeDark, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    pendingBulk?.let { (preview, labelZh, labelEn) ->
+        AlertDialog(
+            onDismissRequest = { pendingBulk = null },
+            containerColor = InkColors.ParchmentBg,
+            title = { Text(tr(lang, "确认批量出售", "Confirm Bulk Sell"), color = InkColors.Ink) },
+            text = {
+                Text(
+                    tr(
+                        lang,
+                        "将售出${labelZh}共 ${preview.totalQty} 件，预计获得灵石 +${preview.totalStones}（穿戴中装备及可提升装备不会出售）。",
+                        "Sell ${preview.totalQty} $labelEn for +${preview.totalStones} Stones? Equipped items and upgrades are protected."
+                    ),
+                    color = InkColors.InkMuted
+                )
+            },
+            confirmButton = {
+                InkActionButton(
+                    tr(lang, "确认出售", "Sell All"),
+                    onClick = {
+                        vm.executeBulkSell(preview.items, labelZh, labelEn)
+                        pendingBulk = null
+                    },
+                    primary = true,
+                    tint = InkColors.Bronze,
+                    testTag = "confirm_bulk_sell_btn"
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingBulk = null }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(tr(lang, "取消", "Cancel"), color = InkColors.InkMuted)
+                }
+            }
+        )
     }
 }
 
@@ -168,16 +282,49 @@ fun ShopModal(ui: GameUiState, vm: GameViewModel) {
         )
         Spacer(Modifier.height(8.dp))
         if (tab == 0) {
+            var shopCat by remember { mutableIntStateOf(0) }
+            val filteredShop = GameData.ITEMS.filter { item ->
+                when (shopCat) {
+                    1 -> item.effect in listOf("atk", "def", "hp", "eff")
+                    2 -> item.effect in listOf("cult", "heal", "fullHeal", "spHeal", "spBoost", "energy", "btBoost", "bone", "luck", "dao", "trib", "petFood")
+                    3 -> item.effect in listOf("recipe", "blueprint", "hm")
+                    4 -> item.effect in listOf("mat", "enchant") || item.id.startsWith("ore_") || item.id.startsWith("stone_") || item.id.startsWith("herb")
+                    else -> true
+                }
+            }
+            SubTabRow(
+                labels = listOf(
+                    tr(lang, "全部", "All"),
+                    tr(lang, "装备", "Gear"),
+                    tr(lang, "丹药", "Pills"),
+                    tr(lang, "卷轴", "Scrolls"),
+                    tr(lang, "材料", "Mats")
+                ),
+                selectedIndex = shopCat,
+                onSelect = { shopCat = it },
+                testTagPrefix = "shop_cat"
+            )
+            Spacer(Modifier.height(8.dp))
             LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(GameData.ITEMS, key = { it.id }) { item ->
+                items(filteredShop, key = { it.id }) { item ->
                     val cost = floor(item.price * discount).toLong()
-                    InkCard(contentPadding = PaddingValues(10.dp)) {
+                    val alreadyLearned = when (item.effect) {
+                        "recipe" -> item.recipeId != null && item.recipeId in s.recipes
+                        "blueprint" -> item.blueprintId != null && item.blueprintId in s.blueprints
+                        "hm" -> s.heartMethods.any { it.id == item.id }
+                        else -> false
+                    }
+                    InkCard(contentPadding = PaddingValues(10.dp), containerColor = if (alreadyLearned) InkColors.CardSoft else InkColors.CardBg) {
                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(I18n.itemName(lang, item.id, item.name), style = MaterialTheme.typography.titleSmall, color = InkColors.Ink)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(I18n.itemName(lang, item.id, item.name), style = MaterialTheme.typography.titleSmall, color = InkColors.Ink)
+                                    if (alreadyLearned) InkBadge(tr(lang, "已掌握", "Learned"), InkColors.JadeSoftBg, InkColors.JadeDark, InkColors.Jade.copy(0.4f))
+                                }
                                 Text(I18n.itemDesc(lang, item.id, item.desc), style = MaterialTheme.typography.bodySmall, color = InkColors.InkMuted)
                             }
-                            InkActionButton(tr(lang, "$cost 石", "$cost"), { vm.buyShopItem(item) }, enabled = s.stones >= cost, primary = true, tint = InkColors.Bronze)
+                            Spacer(Modifier.width(6.dp))
+                            InkActionButton(tr(lang, "$cost 石", "$cost"), { vm.buyShopItem(item) }, enabled = s.stones >= cost, primary = !alreadyLearned, tint = InkColors.Bronze)
                         }
                     }
                 }

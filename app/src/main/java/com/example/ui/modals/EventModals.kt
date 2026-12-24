@@ -23,7 +23,26 @@ fun BreakthroughModal(ui: GameUiState, vm: GameViewModel) {
     val s = ui.game
     val lang = ui.lang
     val next = GameData.REALMS.getOrNull(s.realm + 1) ?: return
-    val chance = min(0.96, next.baseChance + s.wit * 0.012 + s.btBoost + StatsCalc.getTribWeaponTotals(s).btBonus + StatsCalc.karmaBtBonus(s) + RootsData.getRootMeta(s.spiritualRoot).btBonus + if (s.season == 3) 0.03 else 0.0)
+    val base = next.baseChance
+    val witBonus = s.wit * 0.012
+    val pillBonus = s.btBoost
+    val twBonus = StatsCalc.getTribWeaponTotals(s).btBonus
+    val karmaBonus = StatsCalc.karmaBtBonus(s)
+    val rootBonus = RootsData.getRootMeta(s.spiritualRoot).btBonus
+    val seasonBonus = if (s.season == 3) 0.03 else 0.0
+    val rawSum = base + witBonus + pillBonus + twBonus + karmaBonus + rootBonus + seasonBonus
+    val chance = min(0.96, rawSum)
+    val realmPillQty = s.inv.find { it.id == "pill_realm" }?.qty ?: 0
+
+    val rows = buildList {
+        add(tr(lang, "基础概率", "Base") to "+${(base * 100).roundToInt()}%")
+        if (witBonus > 0) add(tr(lang, "悟性 (${s.wit})", "Wit (${s.wit})") to "+${(witBonus * 100).roundToInt()}%")
+        if (rootBonus > 0) add(tr(lang, "灵根加成", "Root") to "+${(rootBonus * 100).roundToInt()}%")
+        if (pillBonus > 0) add(tr(lang, "破境丹药效", "Pill Boost") to "+${(pillBonus * 100).roundToInt()}%")
+        if (twBonus > 0) add(tr(lang, "渡劫法宝", "Trib. Relics") to "+${(twBonus * 100).roundToInt()}%")
+        if (karmaBonus > 0) add(tr(lang, "轮回功德", "Karma") to "+${(karmaBonus * 100).roundToInt()}%")
+        if (seasonBonus > 0) add(tr(lang, "寒冬凝元", "Winter Bonus") to "+${(seasonBonus * 100).roundToInt()}%")
+    }
 
     InkModalShell(tr(lang, "冲击突破", "Breakthrough"), onDismiss = { vm.closeModal() }) {
         Text(
@@ -33,10 +52,41 @@ fun BreakthroughModal(ui: GameUiState, vm: GameViewModel) {
         )
         Spacer(Modifier.height(10.dp))
         InkCard(containerColor = InkColors.BronzeSoftBg, borderColor = InkColors.Bronze) {
-            Text(tr(lang, "成功率：${(chance * 100).roundToInt()}%", "Success Rate: ${(chance * 100).roundToInt()}%"), style = MaterialTheme.typography.titleMedium, color = InkColors.BronzeDark)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(tr(lang, "综合成功率", "Total Success Rate"), style = MaterialTheme.typography.titleSmall, color = InkColors.BronzeDark)
+                Text("${(chance * 100).roundToInt()}%", style = MaterialTheme.typography.titleLarge, color = InkColors.SealText)
+            }
+            Spacer(Modifier.height(6.dp))
+            HorizontalDivider(color = InkColors.Bronze.copy(alpha = 0.28f))
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                rows.forEach { (label, valText) ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = InkColors.InkMuted)
+                        Text(valText, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = InkColors.JadeDark)
+                    }
+                }
+                if (rawSum > 0.96) {
+                    Text(tr(lang, "※ 已达天道上限 96%", "※ Capped at 96%"), style = MaterialTheme.typography.labelSmall, color = InkColors.InkFaint)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             Text(tr(lang, "失败将折损 50% 当前修为与 40% 当前气血。", "Failure costs 50% cult and 40% HP."), style = MaterialTheme.typography.bodySmall, color = InkColors.SealText)
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(10.dp))
+        InkActionButton(
+            text = if (realmPillQty > 0)
+                tr(lang, "一键服破境丹 (+15%) · 余 ×$realmPillQty", "Use Breakthrough Pill (+15%) · ×$realmPillQty")
+            else
+                tr(lang, "暂无破境丹（可于坊市购入）", "No Breakthrough Pill (Buy in Shop)"),
+            onClick = { vm.useOrEquipItem("pill_realm") },
+            enabled = realmPillQty > 0 && chance < 0.96,
+            primary = realmPillQty > 0 && chance < 0.96,
+            tint = InkColors.Jade,
+            modifier = Modifier.fillMaxWidth(),
+            testTag = "bt_use_pill_btn"
+        )
+        Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             InkActionButton(tr(lang, "暂缓", "Later"), { vm.closeModal() }, tint = InkColors.InkMuted, modifier = Modifier.weight(1f))
             InkActionButton(tr(lang, "立即突破", "Attempt"), { vm.confirmBreakthrough() }, primary = true, tint = InkColors.Seal, modifier = Modifier.weight(1f), testTag = "confirm_bt_btn")
@@ -108,18 +158,40 @@ fun TournamentBracketModal(ui: GameUiState, vm: GameViewModel) {
     val br = ui.tournamentBracket ?: return
     val lang = ui.lang
     InkModalShell(tr(lang, "百宗大比", "Sect Tournament"), onDismiss = { vm.closeModal() }) {
-        Text(
-            tr(lang, "第 ${br.round + 1}/3 轮", "Round ${br.round + 1}/3"),
-            style = MaterialTheme.typography.titleSmall,
-            color = InkColors.BronzeDark
-        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (br.placement != null || br.round >= 3) tr(lang, "大比落幕", "Tournament Complete")
+                else tr(lang, "第 ${br.round + 1}/3 轮", "Round ${br.round + 1}/3"),
+                style = MaterialTheme.typography.titleSmall,
+                color = InkColors.BronzeDark
+            )
+            br.placement?.let { pl ->
+                val badgeLabel = when (pl) {
+                    "champion" -> tr(lang, "魁首夺冠", "Champion")
+                    "runner_up" -> tr(lang, "亚军", "Runner-Up")
+                    "top4" -> tr(lang, "四强", "Top 4")
+                    else -> tr(lang, "八强", "Top 8")
+                }
+                InkBadge(badgeLabel, InkColors.BronzeSoftBg, InkColors.BronzeDark, InkColors.Bronze)
+            }
+        }
         Spacer(Modifier.height(8.dp))
         br.rounds.getOrNull(br.round.coerceAtMost(br.rounds.lastIndex))?.forEach { m ->
-            InkCard(contentPadding = PaddingValues(10.dp)) {
+            val aWon = m.winnerId == m.a.id
+            val bWon = m.winnerId == m.b.id
+            InkCard(contentPadding = PaddingValues(10.dp), borderColor = if (m.a.isPlayer || m.b.isPlayer) InkColors.Seal.copy(0.55f) else InkColors.Border) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr(lang, m.a.nameZh, m.a.nameEn), fontWeight = if (m.a.isPlayer) FontWeight.Bold else FontWeight.Normal, color = if (m.a.isPlayer) InkColors.SealText else InkColors.Ink)
+                    Text(
+                        (if (aWon) "✦ " else "") + tr(lang, m.a.nameZh, m.a.nameEn),
+                        fontWeight = if (m.a.isPlayer || aWon) FontWeight.Bold else FontWeight.Normal,
+                        color = if (aWon) InkColors.JadeDark else if (m.a.isPlayer) InkColors.SealText else InkColors.Ink
+                    )
                     Text("VS", style = MaterialTheme.typography.labelSmall, color = InkColors.InkFaint)
-                    Text(tr(lang, m.b.nameZh, m.b.nameEn), fontWeight = if (m.b.isPlayer) FontWeight.Bold else FontWeight.Normal, color = if (m.b.isPlayer) InkColors.SealText else InkColors.Ink)
+                    Text(
+                        tr(lang, m.b.nameZh, m.b.nameEn) + (if (bWon) " ✦" else ""),
+                        fontWeight = if (m.b.isPlayer || bWon) FontWeight.Bold else FontWeight.Normal,
+                        color = if (bWon) InkColors.JadeDark else if (m.b.isPlayer) InkColors.SealText else InkColors.Ink
+                    )
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -200,8 +272,11 @@ fun RootDetailModal(ui: GameUiState, vm: GameViewModel) {
             }
         }
         Spacer(Modifier.height(10.dp))
+        val mythicPct = ((odds["mythic"] ?: 0.0) * 100).roundToInt()
+        val epicPct = ((odds["epic"] ?: 0.0) * 100).roundToInt()
+        val rarePct = ((odds["rare"] ?: 0.0) * 100).roundToInt()
         Text(
-            tr(lang, "当前洗根概率：变异 ${(odds["mythic"]!! * 100).roundToInt()}% · 天灵 ${(odds["epic"]!! * 100).roundToInt()}% · 双灵 ${(odds["rare"]!! * 100).roundToInt()}%", "Odds: Mythic ${(odds["mythic"]!! * 100).roundToInt()}% · Heavenly ${(odds["epic"]!! * 100).roundToInt()}%"),
+            tr(lang, "当前洗根概率：变异 $mythicPct% · 天灵 $epicPct% · 双灵 $rarePct%", "Odds: Mythic $mythicPct% · Heavenly $epicPct% · Dual $rarePct%"),
             style = MaterialTheme.typography.bodySmall,
             color = InkColors.InkMuted
         )

@@ -99,6 +99,37 @@ fun GameViewModel.claimSeasonalDecree(decreeId: String) {
     addLog(tr(lang, "✦ 领赏【${d.titleZh}】：灵石+${d.stones}、贡献+${d.contribute}。", "✦ Claimed ${d.titleEn}!"), "gold")
 }
 
+fun GameViewModel.claimAllSeasonalDecrees() {
+    val key = "${s.year}_${s.season}"
+    val claimable = SectSystems.getSeasonalDecrees(s.year, s.season).filter { d ->
+        val prog = if (s.decreeSeasonKey == key) (s.decreeProgress[d.metric] ?: 0) else 0
+        val claimed = s.decreeSeasonKey == key && d.id in s.decreeClaimed
+        prog >= d.target && !claimed
+    }
+    if (claimable.isEmpty()) return
+    sound.play("loot", ui.value.isMuted)
+    haptics.success(ui.value.isHapticsEnabled)
+    val totalStones = claimable.sumOf { it.stones }
+    val totalContrib = claimable.sumOf { it.contribute }
+    commit { p ->
+        var inv = p.inv
+        claimable.forEach { d -> d.itemId?.let { inv = addItemToInv(inv, it, 1) } }
+        val existingClaimed = if (p.decreeSeasonKey == key) p.decreeClaimed else emptyList()
+        p.copy(
+            stones = p.stones + totalStones,
+            totalStones = p.totalStones + totalStones,
+            sectContribute = p.sectContribute + totalContrib,
+            inv = inv,
+            decreeSeasonKey = key,
+            decreeClaimed = (existingClaimed + claimable.map { it.id }).distinct()
+        )
+    }
+    addLog(
+        tr(lang, "✦ 一键领取 ${claimable.size} 项悬赏：灵石+$totalStones、贡献+$totalContrib。", "✦ Claimed ${claimable.size} decrees: +$totalStones Stones, +$totalContrib Contrib."),
+        "gold"
+    )
+}
+
 fun GameViewModel.openTournament() {
     val power = StatsCalc.calcAtk(s) * 2 + StatsCalc.calcDef(s) + StatsCalc.calcMaxHp(s) / 10
     val bracket = SectSystems.createBracket(power)
@@ -168,11 +199,18 @@ fun GameViewModel.brewPill(rcp: Recipe, qty: Int = 1) {
         }
     }
     sound.play(if (success > 0) "loot" else "fail", ui.value.isMuted)
+    var unlockedNew = emptyList<String>()
     commit { p ->
         var exp = p.alchemyExp + success * 8 + batches * 2
         var lv = p.alchemyLv
         while (exp >= lv * 50 && lv < 10) { exp -= lv * 50; lv++ }
-        p.copy(inv = curInv, totalAlchemy = p.totalAlchemy + success, alchemyExp = exp, alchemyLv = lv, mutatedPills = p.mutatedPills + mutated)
+        val (syncedRecipes, newly) = CraftSourceGuide.unlockMilestoneRecipes(p.recipes, lv)
+        unlockedNew = newly
+        p.copy(inv = curInv, totalAlchemy = p.totalAlchemy + success, alchemyExp = exp, alchemyLv = lv, mutatedPills = p.mutatedPills + mutated, recipes = syncedRecipes)
+    }
+    unlockedNew.forEach { rId ->
+        val rName = GameData.RECIPES.find { it.id == rId }?.name ?: rId
+        addLog(tr(lang, "✦ 丹道精进，自动领悟【$rName】！", "✦ Alchemy mastery unlocked $rName!"), "dao")
     }
     bumpDecree("alchemy", success)
     addLog(tr(lang, "炼丹 $batches 炉：成丹 $success 次${if (saved > 0) "，省草 $saved 炉" else ""}。", "Brewed $batches: $success succeeded."), if (success > 0) "success" else "danger")
@@ -189,8 +227,8 @@ fun GameViewModel.craftArtifact(bp: ArtifactBlueprint) {
         inv = addItemToInv(inv, bp.result, 1)
         var exp = p.artifactExp + 24
         var lv = p.artifactLv
-        if (exp >= lv * 60 && lv < 10) { exp -= lv * 60; lv++ }
-        val aff = if (p.itemAffixes[bp.result].isNullOrEmpty()) AffixData.rerollItemAffixes(emptyList(), null, ReforgeTier.STANDARD, 2) else p.itemAffixes[bp.result]!!
+        while (exp >= lv * 60 && lv < 10) { exp -= lv * 60; lv++ }
+        val aff = if (p.itemAffixes[bp.result].isNullOrEmpty()) AffixData.rerollItemAffixes(emptyList(), null, ReforgeTier.STANDARD, 2) else p.itemAffixes[bp.result].orEmpty()
         p.copy(inv = inv, stones = p.stones - bp.stoneCost, totalForged = p.totalForged + 1, artifactExp = exp, artifactLv = lv, itemAffixes = p.itemAffixes + (bp.result to aff))
     }
     bumpDecree("forge")
@@ -502,7 +540,15 @@ fun GameViewModel.claimAllAchievements() {
     if (claimable.isEmpty()) return
     val total = claimable.sumOf { it.reward }.toLong()
     sound.play("breakthrough", ui.value.isMuted)
-    commit { p -> p.copy(stones = p.stones + total, totalStones = p.totalStones + total, claimedAchievements = p.claimedAchievements + claimable.map { it.id }) }
+    val claimIds = claimable.map { it.id }
+    commit { p ->
+        p.copy(
+            stones = p.stones + total,
+            totalStones = p.totalStones + total,
+            claimedAchievements = (p.claimedAchievements + claimIds).distinct(),
+            achieved = (p.achieved + claimIds).distinct()
+        )
+    }
     addLog(tr(lang, "一键领取 ${claimable.size} 项成就，灵石 +$total！", "Claimed ${claimable.size} achievements (+$total)!"), "gold")
 }
 

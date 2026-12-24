@@ -25,33 +25,39 @@ class SoundEngine {
     private val guzhengNotes = doubleArrayOf(293.66, 329.63, 369.99, 440.0, 493.88, 587.33, 659.25, 739.99)
     private var noteCursor = 0
     private var ambientJob: Job? = null
+    private val audioPermits = kotlinx.coroutines.sync.Semaphore(4)
 
     fun play(kind: String, isMuted: Boolean) {
         if (isMuted) return
         scope.launch {
-            runCatching {
-                when (kind) {
-                    "meditate" -> {
-                        val freq = guzhengNotes[noteCursor % 5]
-                        noteCursor = (noteCursor + 1) % guzhengNotes.size
-                        playPcm(synthGuzheng(freq, 0.55, 0.24))
+            if (!audioPermits.tryAcquire()) return@launch
+            try {
+                runCatching {
+                    when (kind) {
+                        "meditate" -> {
+                            val freq = guzhengNotes[noteCursor % 5]
+                            noteCursor = (noteCursor + 1) % guzhengNotes.size
+                            playPcm(synthGuzheng(freq, 0.55, 0.24))
+                        }
+                        "breakthrough" -> {
+                            playPcm(synthBell(220.0, 1.4, 0.30))
+                            delay(110)
+                            playPcm(synthGuzheng(440.0, 0.65, 0.22))
+                            delay(100)
+                            playPcm(synthGuzheng(587.33, 0.75, 0.22))
+                        }
+                        "fail" -> playPcm(synthDrop(155.0, 72.0, 0.40, 0.24))
+                        "loot", "chime" -> {
+                            playPcm(synthGuzheng(587.33, 0.45, 0.20))
+                            delay(80)
+                            playPcm(synthGuzheng(739.99, 0.55, 0.18))
+                        }
+                        "battle" -> playPcm(synthDrop(195.0, 58.0, 0.16, 0.30))
+                        else -> playPcm(synthDrop(660.0, 420.0, 0.045, 0.12))
                     }
-                    "breakthrough" -> {
-                        playPcm(synthBell(220.0, 1.4, 0.30))
-                        delay(110)
-                        playPcm(synthGuzheng(440.0, 0.65, 0.22))
-                        delay(100)
-                        playPcm(synthGuzheng(587.33, 0.75, 0.22))
-                    }
-                    "fail" -> playPcm(synthDrop(155.0, 72.0, 0.40, 0.24))
-                    "loot", "chime" -> {
-                        playPcm(synthGuzheng(587.33, 0.45, 0.20))
-                        delay(80)
-                        playPcm(synthGuzheng(739.99, 0.55, 0.18))
-                    }
-                    "battle" -> playPcm(synthDrop(195.0, 58.0, 0.16, 0.30))
-                    else -> playPcm(synthDrop(660.0, 420.0, 0.045, 0.12))
                 }
+            } finally {
+                audioPermits.release()
             }
         }
     }
@@ -63,9 +69,14 @@ class SoundEngine {
         ambientJob = scope.launch {
             while (isActive) {
                 delay(5600)
-                runCatching {
-                    val f = guzhengNotes[Random.nextInt(guzhengNotes.size)]
-                    playPcm(synthGuzheng(f, 1.4, 0.08))
+                if (!audioPermits.tryAcquire()) continue
+                try {
+                    runCatching {
+                        val f = guzhengNotes[Random.nextInt(guzhengNotes.size)]
+                        playPcm(synthGuzheng(f, 1.4, 0.08))
+                    }
+                } finally {
+                    audioPermits.release()
                 }
             }
         }
@@ -133,9 +144,14 @@ class SoundEngine {
             .setBufferSizeInBytes(byteSize.coerceAtLeast(2048))
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
-        track.write(pcm, 0, pcm.size)
-        track.play()
-        Thread.sleep(((pcm.size.toLong() * 1000L) / sampleRate) + 40L)
-        track.release()
+        try {
+            if (track.state != AudioTrack.STATE_INITIALIZED) return
+            track.write(pcm, 0, pcm.size)
+            track.play()
+            Thread.sleep(((pcm.size.toLong() * 1000L) / sampleRate) + 40L)
+        } finally {
+            runCatching { track.stop() }
+            runCatching { track.release() }
+        }
     }
 }

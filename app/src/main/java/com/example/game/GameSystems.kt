@@ -276,7 +276,8 @@ object StatsCalc {
         val codex = StoryData.calcEndingCodexBonus(s.unlockedEndings)
         val sb = ArtifactSets.activeSetBonus(s.equipped)
         val r = GameData.REALMS.getOrElse(s.realm) { GameData.REALMS.first() }
-        var base = (80 + s.bone * 8 + r.hp + s.eqHp + eHp + tw.hp + hwHp + (dh?.hpBonus ?: 0)).toDouble()
+        val hmHp = s.heartMethods.filter { it.bonus == "hp" }.sumOf { it.valAmount }.toInt()
+        var base = (80 + s.bone * 8 + r.hp + s.eqHp + eHp + tw.hp + hwHp + hmHp + (dh?.hpBonus ?: 0)).toDouble()
         fb["hp"]?.let { base *= 1 + it }
         fb["all"]?.let { base *= 1 + it }
         pb["all"]?.let { base *= 1 + it }
@@ -324,7 +325,8 @@ object StatsCalc {
         val codex = StoryData.calcEndingCodexBonus(s.unlockedEndings)
         val sb = ArtifactSets.activeSetBonus(s.equipped)
         val r = GameData.REALMS.getOrElse(s.realm) { GameData.REALMS.first() }
-        var base = 3.0 + s.bone * 1.0 + r.def + s.eqDef + tw.def + hwDef + (dh?.defBonus ?: 0)
+        val hmDef = s.heartMethods.filter { it.bonus == "def" }.sumOf { it.valAmount }
+        var base = 3.0 + s.bone * 1.0 + r.def + s.eqDef + tw.def + hwDef + hmDef + (dh?.defBonus ?: 0)
         fb["defPct"]?.let { base *= 1 + it }
         fb["all"]?.let { base *= 1 + it }
         pb["defPct"]?.let { base *= 1 + it }
@@ -344,7 +346,8 @@ object StatsCalc {
         val codex = StoryData.calcEndingCodexBonus(s.unlockedEndings)
         val sb = ArtifactSets.activeSetBonus(s.equipped)
         val hwCult = ArtifactSets.heavenlyCultPct(s.heavenlyWeapons)
-        return (1.0 + s.wit * 0.06 + s.eqEff + (fb["cultEff"] ?: 0.0) + (dh?.cultBonus ?: 0.0) + (ax["cultEff"] ?: 0.0) / 100.0 + codex.cultPct + (sb["cult"] ?: 0.0) + hwCult) * karmaCultMult(s) * root.cultMult
+        val hmCult = s.heartMethods.filter { it.bonus == "cultEff" }.sumOf { it.valAmount }
+        return (1.0 + s.wit * 0.06 + s.eqEff + hmCult + (fb["cultEff"] ?: 0.0) + (dh?.cultBonus ?: 0.0) + (ax["cultEff"] ?: 0.0) / 100.0 + codex.cultPct + (sb["cult"] ?: 0.0) + hwCult) * karmaCultMult(s) * root.cultMult
     }
 
     fun computeEquipBonuses(eq: EquippedSlots, equipLv: Map<String, Int>): Triple<Int, Int, Pair<Int, Double>> {
@@ -354,6 +357,44 @@ object StatsCalc {
         eq.accessory?.let { id -> GameData.ITEM_MAP[id]?.let { hp = floor(it.valAmount * (1 + (equipLv[id] ?: 0) * 0.3)).toInt() } }
         eq.ring?.let { id -> GameData.ITEM_MAP[id]?.let { eff = it.valAmount * (1 + (equipLv[id] ?: 0) * 0.2) } }
         return Triple(atk, def, hp to eff)
+    }
+
+    data class BestGearSwap(val slot: String, val itemId: String, val itemName: String, val gain: Double)
+
+    fun findBestGearForSlots(s: GameState): List<BestGearSwap> {
+        fun scoreItem(id: String?, effType: String): Double {
+            if (id == null) return -1.0
+            val def = GameData.ITEM_MAP[id] ?: return -1.0
+            if (def.effect != effType) return -1.0
+            val mult = if (effType == "eff") 1.0 + (s.equipLv[id] ?: 0) * 0.2 else 1.0 + (s.equipLv[id] ?: 0) * 0.3
+            return if (effType == "eff") def.valAmount * mult else floor(def.valAmount * mult)
+        }
+        val slots = listOf(
+            Triple("weapon", "atk", s.equipped.weapon),
+            Triple("armor", "def", s.equipped.armor),
+            Triple("accessory", "hp", s.equipped.accessory),
+            Triple("ring", "eff", s.equipped.ring)
+        )
+        val swaps = mutableListOf<BestGearSwap>()
+        for ((slot, effType, curId) in slots) {
+            val curScore = scoreItem(curId, effType)
+            var bestId: String? = curId
+            var bestScore = curScore
+            for (entry in s.inv) {
+                if (entry.qty <= 0) continue
+                val sc = scoreItem(entry.id, effType)
+                if (sc > bestScore + 1e-6) {
+                    bestScore = sc
+                    bestId = entry.id
+                }
+            }
+            if (bestId != null && bestId != curId) {
+                val name = GameData.ITEM_MAP[bestId]?.name ?: bestId
+                val gain = if (curScore < 0.0) bestScore else bestScore - curScore
+                swaps.add(BestGearSwap(slot, bestId, name, gain))
+            }
+        }
+        return swaps
     }
 
     fun calcReincarnationKarma(s: GameState): Int {

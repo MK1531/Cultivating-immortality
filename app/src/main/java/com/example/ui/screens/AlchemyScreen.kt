@@ -85,6 +85,42 @@ fun AlchemyScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modif
                         modifier = Modifier.weight(0.7f)
                     )
                 }
+                if (nextFurnace?.oreCost != null) {
+                    val ore = nextFurnace.oreCost
+                    val ownedOre = s.inv.find { it.id == ore.id }?.qty ?: 0
+                    if (ownedOre < ore.qty) {
+                        val oreName = GameData.ITEM_MAP[ore.id]?.name ?: ore.id
+                        val hint = CraftSourceGuide.materialSource(ore.id)
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                            color = InkColors.BronzeSoftBg.copy(alpha = 0.65f),
+                            border = androidx.compose.foundation.BorderStroke(0.8.dp, InkColors.Bronze.copy(0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    tr(lang, "缺 $oreName($ownedOre/${ore.qty}) · 来源：${hint.textZh}", "Need $oreName ($ownedOre/${ore.qty}) · ${hint.textEn}"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = InkColors.BronzeDark,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (hint.shortcut != SourceShortcut.NONE) {
+                                    TextButton(
+                                        onClick = { vm.openSourceShortcut(hint.shortcut) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(tr(lang, hint.shortcutZh, hint.shortcutEn), color = InkColors.SealText, style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -96,6 +132,7 @@ fun AlchemyScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modif
             val unlocked = rcp.id in s.recipes
             val canBrew = unlocked && herbs >= rcp.need
             val maxBatches = if (rcp.need > 0) herbs / rcp.need else 0
+            val source = if (!unlocked) CraftSourceGuide.recipeSource(rcp) else null
             InkCard(contentPadding = PaddingValues(12.dp), containerColor = if (unlocked) InkColors.CardBg else InkColors.CardSoft) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -107,17 +144,47 @@ fun AlchemyScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modif
                         Text(
                             tr(lang, "消耗灵草 ×${rcp.need} → 产出 ×${rcp.yieldQty}", "Herbs ×${rcp.need} → Yield ×${rcp.yieldQty}"),
                             style = MaterialTheme.typography.labelSmall,
-                            color = InkColors.JadeText
+                            color = if (unlocked && !canBrew) InkColors.SealText else InkColors.JadeText
                         )
+                        if (source != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                tr(lang, "获取途径：${source.textZh}", "Source: ${source.textEn}"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkColors.BronzeDark
+                            )
+                        } else if (!canBrew) {
+                            Spacer(Modifier.height(4.dp))
+                            val herbSrc = CraftSourceGuide.materialSource("herb")
+                            Text(
+                                tr(lang, "灵草来源：${herbSrc.textZh}", "Herbs: ${herbSrc.textEn}"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkColors.BronzeDark
+                            )
+                        }
                     }
+                    Spacer(Modifier.width(8.dp))
                     if (unlocked) {
-                        Spacer(Modifier.width(8.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            InkActionButton(tr(lang, "炼制 ×1", "Brew 1"), { vm.brewPill(rcp, 1) }, enabled = canBrew, primary = true, tint = InkColors.Jade)
-                            if (maxBatches > 1) {
-                                InkActionButton(tr(lang, "全炼 ($maxBatches)", "Max ($maxBatches)"), { vm.brewPill(rcp, maxBatches) }, tint = InkColors.Bronze)
+                            if (canBrew) {
+                                InkActionButton(tr(lang, "炼制 ×1", "Brew 1"), { vm.brewPill(rcp, 1) }, enabled = true, primary = true, tint = InkColors.Jade)
+                                if (maxBatches > 1) {
+                                    InkActionButton(tr(lang, "全炼 ($maxBatches)", "Max ($maxBatches)"), { vm.brewPill(rcp, maxBatches) }, tint = InkColors.Bronze)
+                                }
+                            } else {
+                                InkActionButton(
+                                    tr(lang, "去采药", "Gather"),
+                                    { vm.openSourceShortcut(SourceShortcut.CULTIVATE) },
+                                    tint = InkColors.Bronze
+                                )
                             }
                         }
+                    } else if (source != null && source.shortcut != SourceShortcut.NONE) {
+                        InkActionButton(
+                            tr(lang, source.shortcutZh, source.shortcutEn),
+                            { vm.openSourceShortcut(source.shortcut) },
+                            tint = InkColors.Bronze
+                        )
                     }
                 }
             }

@@ -25,9 +25,15 @@ fun SectScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier
     val s = ui.game
     val lang = ui.lang
     var subTab by remember { mutableIntStateOf(0) }
+    var showLeaveConfirm by remember { mutableStateOf(false) }
     val curSect = GameData.SECTS.find { it.id == s.sect }
     val decrees = remember(s.year, s.season) { SectSystems.getSeasonalDecrees(s.year, s.season) }
     val decreeKey = "${s.year}_${s.season}"
+    val claimableDecreeCount = decrees.count { d ->
+        val prog = if (s.decreeSeasonKey == decreeKey) (s.decreeProgress[d.metric] ?: 0) else 0
+        val claimed = s.decreeSeasonKey == decreeKey && d.id in s.decreeClaimed
+        prog >= d.target && !claimed
+    }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -47,7 +53,19 @@ fun SectScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier
 
         // Seasonal Decrees
         item {
-            SectionHeading(tr(lang, "季节悬赏 (${I18n.seasonLabel(lang, s.season)})", "Seasonal Decrees (${I18n.seasonLabel(lang, s.season)})"))
+            SectionHeading(
+                title = tr(lang, "季节悬赏 (${I18n.seasonLabel(lang, s.season)})", "Seasonal Decrees (${I18n.seasonLabel(lang, s.season)})"),
+                trailing = if (claimableDecreeCount > 0) {
+                    {
+                        TextButton(
+                            onClick = { vm.claimAllSeasonalDecrees() },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text(tr(lang, "一键领赏 ($claimableDecreeCount)", "Claim All ($claimableDecreeCount)"), color = InkColors.BronzeDark)
+                        }
+                    }
+                } else null
+            )
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 decrees.forEach { d ->
@@ -173,7 +191,7 @@ fun SectScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier
                         Spacer(Modifier.height(6.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(tr(lang, "累计大比夺冠：${s.tournamentWins} 次", "Tournament Wins: ${s.tournamentWins}"), style = MaterialTheme.typography.bodySmall, color = InkColors.InkMuted)
-                            TextButton(onClick = { vm.leaveSect() }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            TextButton(onClick = { showLeaveConfirm = true }, modifier = Modifier.heightIn(min = 48.dp)) {
                                 Text(tr(lang, "退出宗门", "Leave Sect"), color = InkColors.Seal)
                             }
                         }
@@ -226,5 +244,40 @@ fun SectScreen(ui: GameUiState, vm: GameViewModel, modifier: Modifier = Modifier
                 }
             }
         }
+    }
+
+    if (showLeaveConfirm && curSect != null) {
+        AlertDialog(
+            onDismissRequest = { showLeaveConfirm = false },
+            containerColor = InkColors.ParchmentBg,
+            title = { Text(tr(lang, "确认退出宗门", "Confirm Leaving Sect"), color = InkColors.Ink) },
+            text = {
+                Text(
+                    tr(
+                        lang,
+                        "确定退出【${I18n.sectName(lang, curSect.id, curSect.name)}】吗？退出后当前职位与未用贡献可能清零，请谨慎操作。",
+                        "Leave ${I18n.sectName(lang, curSect.id, curSect.name)}? Your rank and active sect perks will be cleared."
+                    ),
+                    color = InkColors.InkMuted
+                )
+            },
+            confirmButton = {
+                InkActionButton(
+                    tr(lang, "确认退出", "Leave"),
+                    onClick = {
+                        showLeaveConfirm = false
+                        vm.leaveSect()
+                    },
+                    primary = true,
+                    tint = InkColors.Seal,
+                    testTag = "confirm_leave_sect_btn"
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showLeaveConfirm = false }, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(tr(lang, "暂不退出", "Cancel"), color = InkColors.InkMuted)
+                }
+            }
+        )
     }
 }

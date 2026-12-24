@@ -16,7 +16,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
 
-enum class MainTab { CULTIVATE, SECT, ALCHEMY, ARTIFACTS, ADVENTURE, DAO, COMPANIONS, ACHIEVEMENTS }
+enum class MainTab { CULTIVATE, ADVENTURE, CRAFTS, SECT, DAO }
 
 enum class ActiveModal {
     NONE, INVENTORY, SHOP, CAVE, FORMATIONS, SECT_SHOP, TRIBULATION, BREAKTHROUGH,
@@ -29,14 +29,21 @@ data class GameUiState(
     val game: GameState = GameState(),
     val lang: Lang = Lang.ZH,
     val isMuted: Boolean = false,
+    val isDarkMode: Boolean = false,
+    val isHapticsEnabled: Boolean = true,
     val ambientEnabled: Boolean = false,
     val showTitle: Boolean = true,
     val activeTab: MainTab = MainTab.CULTIVATE,
+    val craftsSubTab: Int = 0,
+    val sectSubTab: Int = 0,
+    val daoSubTab: Int = 0,
     val activeModal: ActiveModal = ActiveModal.NONE,
     val logs: List<LogEntry> = emptyList(),
     val floats: List<FloatPopup> = emptyList(),
     val activeBattle: ActiveBattle? = null,
     val autoBattle: Boolean = false,
+    val autoSkill: Boolean = true,
+    val autoPotion: Boolean = true,
     val realmGrid: RealmGridState? = null,
     val tribState: ActiveTribulationState? = null,
     val tournamentBracket: TournamentBracket? = null,
@@ -51,6 +58,7 @@ data class GameUiState(
 class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val repo = SaveRepository(application)
     val sound = SoundEngine()
+    val haptics = HapticsEngine(application)
     private var nextUid = 1L
 
     private val _ui = MutableStateFlow(GameUiState())
@@ -63,8 +71,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val loaded = repo.loadState()
         val savedLang = repo.loadLang()
         val savedMuted = repo.loadMuted()
+        val savedDarkMode = repo.loadDarkMode()
+        val savedHaptics = repo.loadHaptics()
         val offline = if (loaded.lastActiveAt > 0L) StatsCalc.calcOfflineGains(loaded, System.currentTimeMillis() - loaded.lastActiveAt) else null
         var startState = loaded.copy(lastActiveAt = System.currentTimeMillis())
+        val (syncedRecipes, _) = CraftSourceGuide.unlockMilestoneRecipes(startState.recipes, startState.alchemyLv)
+        if (syncedRecipes.size != startState.recipes.size) {
+            startState = startState.copy(recipes = syncedRecipes)
+            repo.saveState(startState)
+        }
         if (offline != null) {
             startState = startState.copy(
                 cult = startState.cult + offline.cult,
@@ -83,6 +98,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             game = startState,
             lang = savedLang,
             isMuted = savedMuted,
+            isDarkMode = savedDarkMode,
+            isHapticsEnabled = savedHaptics,
             logs = introLogs,
             offlineGains = offline
         )
@@ -96,15 +113,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val cur = _ui.value
                 _ui.update { it.copy(nowMs = System.currentTimeMillis()) }
                 if (!cur.showTitle && cur.activeModal == ActiveModal.NONE && cur.activeBattle == null) {
-                    if (cur.game.realm >= 6 && cur.game.autoMeditate) {
+                    if (cur.game.realm >= 1 && cur.game.autoMeditate) {
                         val nextRealm = GameData.REALMS.getOrNull(cur.game.realm + 1)
                         if (nextRealm == null || cur.game.cult < nextRealm.cult) {
                             cmdMeditate(silent = true)
                         }
                     }
                 }
-                if (!cur.showTitle && cur.autoBattle && cur.activeBattle != null) {
-                    cmdBattleAction("attack")
+                if (!cur.showTitle && cur.activeModal == ActiveModal.NONE && cur.autoBattle && cur.activeBattle != null) {
+                    executeSmartAutoBattleTick()
                 }
             }
         }
@@ -126,13 +143,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     internal fun commit(updater: (GameState) -> GameState) {
-        var committed: GameState? = null
         _ui.update { st ->
             val next = updater(st.game)
-            committed = next
+            repo.saveState(next)
             st.copy(game = next)
         }
-        committed?.let { repo.saveState(it) }
     }
 
     internal fun addItemToInv(inv: List<InvEntry>, id: String, qty: Int): List<InvEntry> {
@@ -203,7 +218,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val needed = lv * 50
                 if (exp >= needed && lv < 10) { exp -= needed; lv++ }
-                next = next.copy(inv = inv, totalAlchemy = totalAlch, alchemyExp = exp, alchemyLv = lv)
+                val (syncedRecipes, _) = CraftSourceGuide.unlockMilestoneRecipes(next.recipes, lv)
+                next = next.copy(inv = inv, totalAlchemy = totalAlch, alchemyExp = exp, alchemyLv = lv, recipes = syncedRecipes)
             }
             next
         }
@@ -221,6 +237,33 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun selectTab(tab: MainTab) {
         sound.play("click", _ui.value.isMuted)
         _ui.update { it.copy(activeTab = tab) }
+    }
+
+    fun setCraftsSubTab(idx: Int) {
+        sound.play("click", _ui.value.isMuted)
+        _ui.update { it.copy(craftsSubTab = idx.coerceIn(0, 1)) }
+    }
+
+    fun setSectSubTab(idx: Int) {
+        sound.play("click", _ui.value.isMuted)
+        _ui.update { it.copy(sectSubTab = idx.coerceIn(0, 1)) }
+    }
+
+    fun setDaoSubTab(idx: Int) {
+        sound.play("click", _ui.value.isMuted)
+        _ui.update { it.copy(daoSubTab = idx.coerceIn(0, 1)) }
+    }
+
+    fun navigateTo(tab: MainTab, subTab: Int = 0) {
+        sound.play("click", _ui.value.isMuted)
+        _ui.update {
+            when (tab) {
+                MainTab.CRAFTS -> it.copy(activeTab = tab, craftsSubTab = subTab.coerceIn(0, 1))
+                MainTab.SECT -> it.copy(activeTab = tab, sectSubTab = subTab.coerceIn(0, 1))
+                MainTab.DAO -> it.copy(activeTab = tab, daoSubTab = subTab.coerceIn(0, 1))
+                else -> it.copy(activeTab = tab)
+            }
+        }
     }
 
     fun openModal(modal: ActiveModal) {
@@ -250,6 +293,30 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(isMuted = next) }
     }
 
+    fun toggleDarkMode() {
+        val next = !_ui.value.isDarkMode
+        repo.saveDarkMode(next)
+        sound.play("click", _ui.value.isMuted)
+        _ui.update { it.copy(isDarkMode = next) }
+    }
+
+    fun toggleHaptics() {
+        val next = !_ui.value.isHapticsEnabled
+        repo.saveHaptics(next)
+        if (next) haptics.tick(true)
+        _ui.update { it.copy(isHapticsEnabled = next) }
+    }
+
+    fun openSourceShortcut(shortcut: SourceShortcut) {
+        when (shortcut) {
+            SourceShortcut.SHOP -> openModal(ActiveModal.SHOP)
+            SourceShortcut.SECT_SHOP -> openModal(ActiveModal.SECT_SHOP)
+            SourceShortcut.ADVENTURE -> navigateTo(MainTab.ADVENTURE, 0)
+            SourceShortcut.CULTIVATE -> navigateTo(MainTab.CULTIVATE, 0)
+            SourceShortcut.NONE -> Unit
+        }
+    }
+
     fun toggleAmbient() {
         val next = !_ui.value.ambientEnabled
         sound.setAmbient(next, _ui.value.isMuted)
@@ -264,7 +331,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     // Core Cultivation Actions
     fun cmdMeditate(silent: Boolean = false) {
-        if (!silent) sound.play("meditate", _ui.value.isMuted)
+        if (!silent) {
+            sound.play("meditate", _ui.value.isMuted)
+            haptics.tick(_ui.value.isHapticsEnabled)
+        }
         val cur = s
         val cave = GameData.CAVE_LEVELS.getOrElse(cur.caveLv) { GameData.CAVE_LEVELS.first() }
         val baseRaw = 15 + Random.nextInt(20) + cur.realm * 4
@@ -309,8 +379,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cmdToggleAutoMeditate() {
         sound.play("click", _ui.value.isMuted)
-        if (s.realm < 6) {
-            addLog(tr(lang, "达到【筑基初期】后方可开启自动打坐。", "Auto-Meditate unlocks at Foundation realm."), "system")
+        if (s.realm < 1) {
+            addLog(tr(lang, "达到【炼气二层】后方可开启自动打坐。", "Auto-Meditate unlocks at Qi Refining II."), "system")
             return
         }
         commit { it.copy(autoMeditate = !it.autoMeditate) }
@@ -342,6 +412,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val chance = min(0.96, rNext.baseChance + s.wit * 0.012 + s.btBoost + StatsCalc.getTribWeaponTotals(s).btBonus + StatsCalc.karmaBtBonus(s) + RootsData.getRootMeta(s.spiritualRoot).btBonus + if (s.season == 3) 0.03 else 0.0)
         if (Random.nextDouble() < chance) {
             sound.play("breakthrough", _ui.value.isMuted)
+            haptics.success(_ui.value.isHapticsEnabled)
             val nr = s.realm + 1
             addLog(tr(lang, "✦✦✦ 恭喜突破至【${rNext.name}】！✦✦✦", "✦✦✦ Breakthrough! Reached ${I18n.realmLabel(lang, nr, rNext.name)}! ✦✦✦"), "success")
             commit { p ->
@@ -350,6 +421,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
         } else {
             sound.play("fail", _ui.value.isMuted)
+            haptics.fail(_ui.value.isHapticsEnabled)
             val loss = floor(s.cult * 0.5).toLong()
             addLog(tr(lang, "突破失败，修为折损 -$loss。", "Breakthrough failed! Lost -$loss cult."), "danger")
             commit { p -> p.copy(cult = max(0L, p.cult - loss), btBoost = 0.0, hp = max(5, floor(p.hp * 0.6).toInt())) }
@@ -386,6 +458,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         if (nextHp <= 0) {
             sound.play("fail", _ui.value.isMuted)
+            haptics.fail(_ui.value.isHapticsEnabled)
             val loss = floor(s.cult * 0.45).toLong()
             addLog(tr(lang, "⚡ 渡劫失败！修为折损 -$loss。", "⚡ Tribulation failed! Lost -$loss cult."), "danger")
             commit { p -> p.copy(inv = curInv, cult = max(0L, p.cult - loss), btBoost = 0.0, hp = max(10, floor(maxHp * 0.25).toInt()), sp = nextSp) }
@@ -394,6 +467,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (trib.wave >= trib.totalWaves) {
             sound.play("breakthrough", _ui.value.isMuted)
+            haptics.success(_ui.value.isHapticsEnabled)
             addLog(tr(lang, "✦✦✦ 渡劫成功！晋升【${targetObj.name}】！✦✦✦", "✦✦✦ Survived! Reached ${I18n.realmLabel(lang, trib.targetRealm, targetObj.name)}! ✦✦✦"), "success")
             commit { p ->
                 val n = p.copy(inv = curInv, realm = trib.targetRealm, cult = 0, btBoost = 0.0, bone = p.bone + bBone, wit = p.wit + bWit, stones = p.stones + bStones, totalStones = p.totalStones + bStones, karma = p.karma + trib.bonusKarma)
@@ -404,6 +478,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         sound.play("battle", _ui.value.isMuted)
+        haptics.crit(_ui.value.isHapticsEnabled)
         commit { p -> p.copy(inv = curInv, hp = nextHp, sp = nextSp) }
         _ui.update {
             it.copy(tribState = trib.copy(wave = trib.wave + 1, mitigationTurns = res.nextMitigation, activeOmen = TribulationSystem.pickOmen(trib.wave), bonusBone = bBone, bonusWit = bWit, bonusStones = bStones, temperedWaves = trib.temperedWaves + if (mode == TribulationMode.TEMPER) 1 else 0, waveLog = (trib.waveLog + line).takeLast(5)))
@@ -507,7 +582,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             _ui.update { it.copy(activeBattle = ActiveBattle(mob.name, false, zoneIdx = s.curZone, maxHp = sHp, hp = sHp, atk = sAtk, def = sDef, stoneReward = stR, cultReward = cR, battleLog = listOf(BattleLogEntry("遭遇【${mob.name}】！", "enemy")))) }
         } else if (roll < 0.72) {
             sound.play("loot", _ui.value.isMuted)
-            val loot = zone.loot.random()
+            val totalWeight = zone.loot.sumOf { it.weight.coerceAtLeast(1) }
+            var pick = Random.nextInt(totalWeight)
+            val loot = zone.loot.firstOrNull { pick -= it.weight.coerceAtLeast(1); pick < 0 } ?: zone.loot.first()
             val sg = (zone.stoneMin + Random.nextInt(zone.stoneMax - zone.stoneMin + 1)).toLong()
             val cg = (zone.cultMin + Random.nextInt(zone.cultMax - zone.cultMin + 1)).toLong()
             addLog(tr(lang, "探索第 $floorNum 层：获【${loot.name}】×1、灵石 +$sg、修为 +$cg。", "Floor $floorNum: Found ${loot.name} ×1, +$sg Stones."), "gold")
@@ -588,6 +665,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (res.nextEnemyHp <= 0) {
             sound.play("loot", _ui.value.isMuted)
+            haptics.success(_ui.value.isHapticsEnabled)
             addLog(tr(lang, "⚔ 击败【${battle.name}】！灵石 +${battle.stoneReward}，修为 +${battle.cultReward}。", "⚔ Defeated ${battle.name}: +${battle.stoneReward} Stones, +${battle.cultReward} Cult."), "gold")
             commit { prev ->
                 var inv = prev.inv
@@ -608,17 +686,90 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         else newLogs.add(BattleLogEntry("受到 ${et.damageTaken} 伤害${if (et.shielded) " (护盾减伤)" else ""}", "enemy"))
         if (et.nextPlayerHp <= 0) {
             sound.play("fail", _ui.value.isMuted)
+            haptics.fail(_ui.value.isHapticsEnabled)
             addLog(tr(lang, "不敌【${battle.name}】，暂退调息。", "Defeated by ${battle.name}, retreating."), "danger")
             commit { prev -> prev.copy(hp = max(10, floor(p.maxHp * 0.25).toInt()), sp = et.nextPlayerSp, totalBattles = prev.totalBattles + 1) }
             _ui.update { it.copy(activeBattle = null, autoBattle = false) }
             return
         }
         sound.play("battle", _ui.value.isMuted)
+        if (res.isCrit) haptics.crit(_ui.value.isHapticsEnabled)
         commit { it.copy(hp = et.nextPlayerHp, sp = et.nextPlayerSp) }
         _ui.update { it.copy(activeBattle = battle.copy(hp = res.nextEnemyHp, round = battle.round + 1, shieldTurns = et.nextShieldTurns, battleLog = newLogs.takeLast(8))) }
     }
 
-    fun cmdToggleAutoBattle() { _ui.update { it.copy(autoBattle = !it.autoBattle) } }
+    fun cmdToggleAutoBattle() {
+        sound.play("click", _ui.value.isMuted)
+        _ui.update { it.copy(autoBattle = !it.autoBattle) }
+    }
+
+    fun cmdToggleAutoSkill() {
+        sound.play("click", _ui.value.isMuted)
+        _ui.update { it.copy(autoSkill = !it.autoSkill) }
+    }
+
+    fun cmdToggleAutoPotion() {
+        sound.play("click", _ui.value.isMuted)
+        _ui.update { it.copy(autoPotion = !it.autoPotion) }
+    }
+
+    private fun executeSmartAutoBattleTick() {
+        val cur = _ui.value
+        val battle = cur.activeBattle ?: return
+        val p = buildPlayerCombatStats()
+
+        // 1. Auto-Potion priority: emergency HP (<40%) or low SP (<15%)
+        if (cur.autoPotion) {
+            if (p.hp < p.maxHp * 0.40) {
+                val healPill = listOf("pill_life", "herb_spirit", "herb_adv", "herb")
+                    .firstOrNull { countItem(it) > 0 }
+                if (healPill != null) {
+                    cmdUseBattlePill(healPill)
+                    return
+                }
+            }
+            if (p.sp < p.maxSp * 0.15) {
+                val spPill = listOf("pill_qi", "pill_spirit")
+                    .firstOrNull { countItem(it) > 0 }
+                if (spPill != null) {
+                    cmdUseBattlePill(spPill)
+                    return
+                }
+            }
+        }
+
+        // 2. Smart Auto-Skill selection
+        if (cur.autoSkill) {
+            val unlocked = GameData.SKILLS.filter { s.realm >= it.minRealm }
+            val affordable = unlocked.filter { p.sp >= it.spCost }
+            // Heal skill when HP < 55%
+            val healSk = affordable.firstOrNull { (it.healPct ?: 0.0) > 0.0 }
+            if (healSk != null && p.hp < p.maxHp * 0.55) {
+                cmdBattleAction(healSk.id)
+                return
+            }
+            // Shield skill against Boss when unshielded
+            val shieldSk = affordable.firstOrNull { it.shield }
+            if (shieldSk != null && battle.isBoss && battle.shieldTurns == 0) {
+                cmdBattleAction(shieldSk.id)
+                return
+            }
+            // Best offensive skill if SP reserve is healthy (>= 25%) or fighting a Boss
+            val offSk = affordable
+                .filter { (it.healPct ?: 0.0) <= 0.0 && !it.shield }
+                .maxByOrNull { sk ->
+                    val trueD = sk.trueDmg ?: 0
+                    if (trueD > 0) trueD.toDouble() else (sk.dmgMult ?: 1.0) * p.atk
+                }
+            if (offSk != null && (p.sp >= p.maxSp * 0.25 || battle.isBoss)) {
+                cmdBattleAction(offSk.id)
+                return
+            }
+        }
+
+        // 3. Fallback basic attack
+        cmdBattleAction("attack")
+    }
 
     fun cmdFleeBattle() {
         sound.play("click", _ui.value.isMuted)
@@ -630,14 +781,33 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (countItem(pillId) <= 0) return
         val mhp = StatsCalc.calcMaxHp(s); val msp = StatsCalc.calcMaxSp(s)
         val item = GameData.ITEM_MAP[pillId] ?: return
+        val healMult = if (s.activeCompanion == "yaoyi") 1.15 else 1.0
+        var note: String? = null
         sound.play("loot", _ui.value.isMuted)
         commit { p ->
-            val healMult = if (p.activeCompanion == "yaoyi") 1.15 else 1.0
             when (item.effect) {
-                "heal" -> p.copy(hp = min(mhp, p.hp + (item.valAmount * healMult).toInt()), inv = removeItemFromInv(p.inv, pillId, 1))
-                "fullHeal" -> p.copy(hp = mhp, sp = msp, inv = removeItemFromInv(p.inv, pillId, 1))
-                "spHeal" -> p.copy(sp = min(msp, p.sp + (item.valAmount * healMult).toInt()), inv = removeItemFromInv(p.inv, pillId, 1))
+                "heal" -> {
+                    val amt = (item.valAmount * healMult).toInt()
+                    note = tr(lang, "服下【${item.name}】，回复气血 +$amt", "Used ${I18n.itemName(lang, pillId, item.name)}: +$amt HP")
+                    p.copy(hp = min(mhp, p.hp + amt), inv = removeItemFromInv(p.inv, pillId, 1))
+                }
+                "fullHeal" -> {
+                    note = tr(lang, "服下【${item.name}】，气血灵力全满！", "Used ${I18n.itemName(lang, pillId, item.name)}: Full HP/SP!")
+                    p.copy(hp = mhp, sp = msp, inv = removeItemFromInv(p.inv, pillId, 1))
+                }
+                "spHeal", "spBoost" -> {
+                    val amt = (item.valAmount * healMult).toInt()
+                    note = tr(lang, "服下【${item.name}】，回复灵力 +$amt", "Used ${I18n.itemName(lang, pillId, item.name)}: +$amt SP")
+                    p.copy(sp = min(msp, p.sp + amt), inv = removeItemFromInv(p.inv, pillId, 1))
+                }
                 else -> p
+            }
+        }
+        note?.let { msg ->
+            _ui.update { st ->
+                st.activeBattle?.let { b ->
+                    st.copy(activeBattle = b.copy(battleLog = (b.battleLog + BattleLogEntry(msg, "heal")).takeLast(8)))
+                } ?: st
             }
         }
     }
@@ -688,8 +858,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (countItem(id) <= 0) return
         val mhp = StatsCalc.calcMaxHp(s); val msp = StatsCalc.calcMaxSp(s)
         val healMult = if (s.activeCompanion == "yaoyi") 1.15 else 1.0
-        sound.play("loot", _ui.value.isMuted)
-        var pendingLog: Pair<String, String>? = null
+        var logMsg: Pair<String, String>? = null
+        var handled = true
         commit { p ->
             when (def.effect) {
                 "atk", "def", "hp", "eff" -> {
@@ -700,48 +870,196 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                         else -> p.equipped.copy(ring = id)
                     }
                     val (ea, ed, ehEf) = StatsCalc.computeEquipBonuses(eq, p.equipLv)
-                    pendingLog = tr(lang, "装备【${def.name}】！", "Equipped ${I18n.itemName(lang, id, def.name)}!") to "success"
+                    logMsg = tr(lang, "装备【${def.name}】！", "Equipped ${I18n.itemName(lang, id, def.name)}!") to "success"
                     p.copy(equipped = eq, eqAtk = ea, eqDef = ed, eqHp = ehEf.first, eqEff = ehEf.second)
                 }
                 "cult" -> {
-                    pendingLog = tr(lang, "服下【${def.name}】，修为 +${def.valAmount.toLong()}。", "Cult +${def.valAmount.toLong()}") to "dao"
+                    logMsg = tr(lang, "服下【${def.name}】，修为 +${def.valAmount.toLong()}。", "Cult +${def.valAmount.toLong()}") to "dao"
                     p.copy(cult = p.cult + def.valAmount.toLong(), inv = removeItemFromInv(p.inv, id, 1))
                 }
-                "heal" -> p.copy(hp = min(mhp, p.hp + (def.valAmount * healMult).toInt()), inv = removeItemFromInv(p.inv, id, 1))
-                "fullHeal" -> p.copy(hp = mhp, sp = msp, inv = removeItemFromInv(p.inv, id, 1))
-                "spHeal", "spBoost" -> p.copy(sp = min(msp, p.sp + (def.valAmount * healMult).toInt()), inv = removeItemFromInv(p.inv, id, 1))
-                "energy" -> p.copy(exploreEnergy = min(p.maxExploreEnergy, p.exploreEnergy + def.valAmount.toInt()), inv = removeItemFromInv(p.inv, id, 1))
-                "btBoost" -> p.copy(btBoost = p.btBoost + def.valAmount, inv = removeItemFromInv(p.inv, id, 1))
-                "bone" -> p.copy(bone = p.bone + def.valAmount.toInt(), inv = removeItemFromInv(p.inv, id, 1))
-                "luck" -> p.copy(luck = p.luck + def.valAmount.toInt(), inv = removeItemFromInv(p.inv, id, 1))
-                "dao" -> p.copy(daoComprehend = p.daoComprehend + def.valAmount.toInt(), inv = removeItemFromInv(p.inv, id, 1))
+                "heal" -> {
+                    val amt = (def.valAmount * healMult).toInt()
+                    logMsg = tr(lang, "服下【${def.name}】，气血 +$amt。", "HP +$amt") to "success"
+                    p.copy(hp = min(mhp, p.hp + amt), inv = removeItemFromInv(p.inv, id, 1))
+                }
+                "fullHeal" -> {
+                    logMsg = tr(lang, "服下【${def.name}】，气血灵力全满！", "Full HP & SP!") to "success"
+                    p.copy(hp = mhp, sp = msp, inv = removeItemFromInv(p.inv, id, 1))
+                }
+                "spHeal", "spBoost" -> {
+                    val amt = (def.valAmount * healMult).toInt()
+                    logMsg = tr(lang, "服下【${def.name}】，灵力 +$amt。", "SP +$amt") to "info"
+                    p.copy(sp = min(msp, p.sp + amt), inv = removeItemFromInv(p.inv, id, 1))
+                }
+                "energy" -> {
+                    logMsg = tr(lang, "服下【${def.name}】，体力 +${def.valAmount.toInt()}。", "Energy +${def.valAmount.toInt()}") to "success"
+                    p.copy(exploreEnergy = min(p.maxExploreEnergy, p.exploreEnergy + def.valAmount.toInt()), inv = removeItemFromInv(p.inv, id, 1))
+                }
+                "btBoost" -> {
+                    logMsg = tr(lang, "服下【${def.name}】，破境概率 +${(def.valAmount * 100).toInt()}%。", "Breakthrough +${(def.valAmount * 100).toInt()}%!") to "gold"
+                    p.copy(btBoost = p.btBoost + def.valAmount, inv = removeItemFromInv(p.inv, id, 1))
+                }
+                "bone" -> {
+                    logMsg = tr(lang, "服下【${def.name}】，根骨 +${def.valAmount.toInt()}。", "Bone +${def.valAmount.toInt()}") to "gold"
+                    p.copy(bone = p.bone + def.valAmount.toInt(), inv = removeItemFromInv(p.inv, id, 1))
+                }
+                "luck" -> {
+                    logMsg = tr(lang, "服下【${def.name}】，气运 +${def.valAmount.toInt()}。", "Luck +${def.valAmount.toInt()}") to "gold"
+                    p.copy(luck = p.luck + def.valAmount.toInt(), inv = removeItemFromInv(p.inv, id, 1))
+                }
+                "dao" -> {
+                    logMsg = tr(lang, "服下【${def.name}】，悟道 +${def.valAmount.toInt()}。", "Insight +${def.valAmount.toInt()}") to "dao"
+                    p.copy(daoComprehend = p.daoComprehend + def.valAmount.toInt(), inv = removeItemFromInv(p.inv, id, 1))
+                }
                 "recipe" -> if (def.recipeId != null && def.recipeId !in p.recipes) {
-                    pendingLog = tr(lang, "习得丹方【${def.name}】！", "Learned recipe!") to "success"
+                    logMsg = tr(lang, "习得丹方【${def.name}】！", "Learned recipe!") to "success"
                     p.copy(recipes = p.recipes + def.recipeId, inv = removeItemFromInv(p.inv, id, 1))
-                } else p
+                } else {
+                    handled = false
+                    logMsg = tr(lang, "已掌握此丹方。", "Recipe already learned.") to "info"
+                    p
+                }
                 "blueprint" -> if (def.blueprintId != null && def.blueprintId !in p.blueprints) {
-                    pendingLog = tr(lang, "习得图谱【${def.name}】！", "Learned blueprint!") to "success"
+                    logMsg = tr(lang, "习得图谱【${def.name}】！", "Learned blueprint!") to "success"
                     p.copy(blueprints = p.blueprints + def.blueprintId, inv = removeItemFromInv(p.inv, id, 1))
-                } else p
+                } else {
+                    handled = false
+                    logMsg = tr(lang, "已掌握此图谱。", "Blueprint already learned.") to "info"
+                    p
+                }
                 "hm" -> {
                     val hm = GameData.HEART_METHODS.find { it.id == id }
                     if (hm != null && p.heartMethods.none { it.id == id }) {
-                        pendingLog = tr(lang, "修习心法【${hm.name}】！", "Learned ${hm.name}!") to "dao"
+                        logMsg = tr(lang, "修习心法【${hm.name}】！", "Learned ${hm.name}!") to "dao"
                         p.copy(heartMethods = p.heartMethods + hm, inv = removeItemFromInv(p.inv, id, 1))
-                    } else p
+                    } else {
+                        handled = false
+                        logMsg = tr(lang, "已修习此心法。", "Already learned.") to "info"
+                        p
+                    }
                 }
-                else -> p
+                else -> { handled = false; p }
             }
         }
-        pendingLog?.let { (msg, type) -> addLog(msg, type) }
+        if (handled) sound.play("loot", _ui.value.isMuted)
+        logMsg?.let { (msg, tone) -> addLog(msg, tone) }
+    }
+
+    fun cmdEquipBestGear() {
+        val swaps = StatsCalc.findBestGearForSlots(s)
+        if (swaps.isEmpty()) {
+            addLog(tr(lang, "当前已穿戴最优法宝装备。", "Already wearing optimal gear."), "info")
+            return
+        }
+        sound.play("chime", _ui.value.isMuted)
+        haptics.tick(_ui.value.isHapticsEnabled)
+        val equippedNames = mutableListOf<String>()
+        commit { p ->
+            var eq = p.equipped
+            swaps.forEach { sw ->
+                eq = when (sw.slot) {
+                    "weapon" -> eq.copy(weapon = sw.itemId)
+                    "armor" -> eq.copy(armor = sw.itemId)
+                    "accessory" -> eq.copy(accessory = sw.itemId)
+                    "ring" -> eq.copy(ring = sw.itemId)
+                    else -> eq
+                }
+                equippedNames.add(I18n.itemName(lang, sw.itemId, sw.itemName))
+            }
+            val (ea, ed, ehEf) = StatsCalc.computeEquipBonuses(eq, p.equipLv)
+            p.copy(equipped = eq, eqAtk = ea, eqDef = ed, eqHp = ehEf.first, eqEff = ehEf.second)
+        }
+        addFloat(tr(lang, "换装 +${swaps.size}", "Upgraded +${swaps.size}"), 0xFF2E6F5EL)
+        addLog(
+            tr(lang, "✦ 一键换装：已穿戴 ${equippedNames.joinToString("、")}！", "✦ Equipped best gear: ${equippedNames.joinToString(", ")}!"),
+            "success"
+        )
+    }
+
+    data class BulkSellPreview(val items: List<InvEntry>, val totalQty: Int, val totalStones: Long)
+
+    private fun sellPriceUnit(def: Item): Long = max(1, floor(def.price * 0.5).toInt()).toLong()
+
+    fun previewSellLearnedScrolls(state: GameState = s): BulkSellPreview {
+        val list = state.inv.filter { entry ->
+            val def = GameData.ITEM_MAP[entry.id] ?: return@filter false
+            entry.qty > 0 && when (def.effect) {
+                "recipe" -> def.recipeId != null && def.recipeId in state.recipes
+                "blueprint" -> def.blueprintId != null && def.blueprintId in state.blueprints
+                "hm" -> state.heartMethods.any { it.id == entry.id }
+                else -> false
+            }
+        }
+        val totalQty = list.sumOf { it.qty }
+        val totalStones = list.sumOf { e -> GameData.ITEM_MAP[e.id]?.let { sellPriceUnit(it) * e.qty } ?: 0L }
+        return BulkSellPreview(list, totalQty, totalStones)
+    }
+
+    fun previewSellSurplusGear(state: GameState = s): BulkSellPreview {
+        val eqIds = ArtifactSets.equippedIds(state.equipped)
+        fun score(id: String?, effType: String): Double {
+            if (id == null) return -1.0
+            val def = GameData.ITEM_MAP[id] ?: return -1.0
+            if (def.effect != effType) return -1.0
+            val mult = if (effType == "eff") 1.0 + (state.equipLv[id] ?: 0) * 0.2 else 1.0 + (state.equipLv[id] ?: 0) * 0.3
+            return if (effType == "eff") def.valAmount * mult else floor(def.valAmount * mult)
+        }
+        val eqScoreByEffect = mapOf(
+            "atk" to score(state.equipped.weapon, "atk"),
+            "def" to score(state.equipped.armor, "def"),
+            "hp" to score(state.equipped.accessory, "hp"),
+            "eff" to score(state.equipped.ring, "eff")
+        )
+        val list = state.inv.filter { entry ->
+            val def = GameData.ITEM_MAP[entry.id] ?: return@filter false
+            if (entry.qty <= 0 || entry.id in eqIds) return@filter false
+            val eqScore = eqScoreByEffect[def.effect] ?: return@filter false
+            eqScore >= 0.0 && score(entry.id, def.effect) <= eqScore + 1e-6
+        }
+        val totalQty = list.sumOf { it.qty }
+        val totalStones = list.sumOf { e -> GameData.ITEM_MAP[e.id]?.let { sellPriceUnit(it) * e.qty } ?: 0L }
+        return BulkSellPreview(list, totalQty, totalStones)
+    }
+
+    fun executeBulkSell(entries: List<InvEntry>, labelZh: String, labelEn: String) {
+        if (entries.isEmpty()) return
+        val eqIds = ArtifactSets.equippedIds(s.equipped)
+        var gain = 0L
+        var soldQty = 0
+        commit { p ->
+            var inv = p.inv
+            entries.forEach { target ->
+                if (target.id in eqIds) return@forEach
+                val owned = inv.find { it.id == target.id }?.qty ?: 0
+                val qty = min(owned, target.qty)
+                val def = GameData.ITEM_MAP[target.id]
+                if (qty > 0 && def != null) {
+                    inv = removeItemFromInv(inv, target.id, qty)
+                    gain += sellPriceUnit(def) * qty
+                    soldQty += qty
+                }
+            }
+            p.copy(inv = inv, stones = p.stones + gain, totalStones = p.totalStones + gain)
+        }
+        if (soldQty > 0) {
+            sound.play("loot", _ui.value.isMuted)
+            haptics.tick(_ui.value.isHapticsEnabled)
+            addFloat("+$gain", 0xFF8F6B2EL)
+            addLog(tr(lang, "批量售出${labelZh}共 $soldQty 件，获灵石 +$gain。", "Sold $soldQty $labelEn for +$gain Stones."), "gold")
+        }
     }
 
     fun sellItem(id: String, qty: Int = 1) {
         val def = GameData.ITEM_MAP[id] ?: return
         val owned = countItem(id)
-        val sellQty = min(owned, qty)
-        if (sellQty <= 0) return
-        val gain = max(1, floor(def.price * 0.5).toInt()) * sellQty.toLong()
+        val isEquipped = id in ArtifactSets.equippedIds(s.equipped)
+        val maxSellable = if (isEquipped) max(0, owned - 1) else owned
+        val sellQty = min(maxSellable, qty)
+        if (sellQty <= 0) {
+            if (isEquipped) addLog(tr(lang, "该装备穿戴中，无法出售最后 1 件。", "Cannot sell your last equipped piece."), "info")
+            return
+        }
+        val gain = sellPriceUnit(def) * sellQty
         sound.play("loot", _ui.value.isMuted)
         commit { p -> p.copy(inv = removeItemFromInv(p.inv, id, sellQty), stones = p.stones + gain, totalStones = p.totalStones + gain) }
         addLog(tr(lang, "售出【${def.name}】×$sellQty，获灵石 +$gain。", "Sold ${def.name} ×$sellQty for +$gain Stones."), "gold")
@@ -815,6 +1133,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun resetAllProgress() {
         repo.clearSave()
         val fresh = GameState(spiritualRoot = RootsData.rollSpiritualRoot(0))
-        _ui.update { it.copy(game = fresh, activeModal = ActiveModal.NONE, activeBattle = null, realmGrid = null, logs = listOf(LogEntry(uid(), "轮回重塑，重踏仙途。", "system"))) }
+        _ui.update {
+            it.copy(
+                game = fresh,
+                activeModal = ActiveModal.NONE,
+                activeBattle = null,
+                autoBattle = false,
+                realmGrid = null,
+                tribState = null,
+                tournamentBracket = null,
+                offlineGains = null,
+                activeEncounter = null,
+                encounterOutcome = null,
+                pendingReforge = null,
+                logs = listOf(LogEntry(uid(), "轮回重塑，重踏仙途。", "system"))
+            )
+        }
     }
 }
