@@ -103,7 +103,7 @@ fun XiuxianApp(vm: GameViewModel = viewModel()) {
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(context, lifecycleOwner, ui.immersiveMode) {
+    DisposableEffect(context, lifecycleOwner) {
         val activity = context.findActivity()
         val window = activity?.window
         val applyStatusBarMode = {
@@ -111,12 +111,8 @@ fun XiuxianApp(vm: GameViewModel = viewModel()) {
                 WindowCompat.setDecorFitsSystemWindows(window, false)
                 val controller = WindowInsetsControllerCompat(window, window.decorView)
                 controller.isAppearanceLightStatusBars = true
-                if (ui.immersiveMode) {
-                    controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                    controller.hide(WindowInsetsCompat.Type.statusBars())
-                } else {
-                    controller.show(WindowInsetsCompat.Type.statusBars())
-                }
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.statusBars())
             }
         }
         applyStatusBarMode()
@@ -351,11 +347,6 @@ private fun TopStatusHeader(
                                 text = { Text(if (ui.ambientEnabled) tr(lang, "关闭古琴背景音", "Ambient OFF") else tr(lang, "古琴背景音", "Ambient ON")) },
                                 leadingIcon = { Icon(Icons.Rounded.MusicNote, contentDescription = null) },
                                 onClick = { vm.toggleAmbient(); onToggleSettings(false) }
-                            )
-                            DropdownMenuItem(
-                                text = { Text(if (ui.immersiveMode) tr(lang, "关闭状态栏沉浸", "Immersive OFF") else tr(lang, "状态栏沉浸（隐藏状态栏）", "Immersive (Hide Status Bar)")) },
-                                leadingIcon = { Icon(if (ui.immersiveMode) Icons.Rounded.Fullscreen else Icons.Rounded.FullscreenExit, contentDescription = null) },
-                                onClick = { vm.toggleImmersive(); onToggleSettings(false) }
                             )
                             DropdownMenuItem(
                                 text = { Text(tr(lang, "轮回功德殿", "Reincarnation")) },

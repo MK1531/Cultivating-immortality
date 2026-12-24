@@ -51,10 +51,4 @@ class SaveRepository(context: Context) {
     fun saveMuted(muted: Boolean) {
         prefs.edit().putBoolean("xiuxian_muted", muted).apply()
     }
-
-    fun loadImmersive(): Boolean = prefs.getBoolean("xiuxian_immersive", true)
-
-    fun saveImmersive(enabled: Boolean) {
-        prefs.edit().putBoolean("xiuxian_immersive", enabled).apply()
-    }
 }

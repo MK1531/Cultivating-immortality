@@ -30,7 +30,6 @@ data class GameUiState(
     val lang: Lang = Lang.ZH,
     val isMuted: Boolean = false,
     val ambientEnabled: Boolean = false,
-    val immersiveMode: Boolean = true,
     val showTitle: Boolean = true,
     val activeTab: MainTab = MainTab.CULTIVATE,
     val activeModal: ActiveModal = ActiveModal.NONE,
@@ -64,7 +63,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val loaded = repo.loadState()
         val savedLang = repo.loadLang()
         val savedMuted = repo.loadMuted()
-        val savedImmersive = repo.loadImmersive()
         val offline = if (loaded.lastActiveAt > 0L) StatsCalc.calcOfflineGains(loaded, System.currentTimeMillis() - loaded.lastActiveAt) else null
         var startState = loaded.copy(lastActiveAt = System.currentTimeMillis())
         if (offline != null) {
@@ -85,7 +83,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             game = startState,
             lang = savedLang,
             isMuted = savedMuted,
-            immersiveMode = savedImmersive,
             logs = introLogs,
             offlineGains = offline
         )
@@ -257,12 +254,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         val next = !_ui.value.ambientEnabled
         sound.setAmbient(next, _ui.value.isMuted)
         _ui.update { it.copy(ambientEnabled = next) }
-    }
-
-    fun toggleImmersive() {
-        val next = !_ui.value.immersiveMode
-        repo.saveImmersive(next)
-        _ui.update { it.copy(immersiveMode = next) }
     }
 
     fun toggleLang() {
